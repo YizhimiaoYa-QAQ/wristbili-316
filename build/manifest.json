@@ -2,8 +2,8 @@
   "package": "com.example.band.bilibili.lite",
   "name": "WristBili",
   "icon": "/common/images/icon.png",
-  "versionName": "3.1.6",
-  "versionCode": 316,
+  "versionName": "3.1.7",
+  "versionCode": 317,
   "minAPILevel": 1,
   "deviceTypeList": [
     "watch"
