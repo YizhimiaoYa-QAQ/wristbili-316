@@ -166,3 +166,55 @@
 - cacheStore 模拟 storage 验证：写入 `dm_316_12345` 生成 `bc1_<hash>` 分片与 `bc1_index`，再次读取命中内存/持久化缓存；调用 Cache 页 `doClearCache` 后 `bc1_*` 与索引全部清除，原 `phone_frame_*`/`bili_watchlater` 保持原清理方式。
 - 重新执行 `& G:\node\node.exe repack.js`：成功生成 `dist\com.example.band.bilibili.lite.debug.3.1.6.rpk`（1,125,429 字节），共 180 条目，`META-INF/CERT`（139 个文件摘要）与 `META-INF/build.txt` 均存在且排在正确位置（索引 1 / 116）。
 - 未连真机验证；风险点：① app.js 从 43 KB 增至约 518 KB，首屏启动解析成本上升，换页解析成本下降，需真机确认启动耗时；② 公共模块依赖 app.js 与页面共享 `globalThis`（与官方 `$translateStyle$` 机制一致），若某些运行环境每页隔离 global 会加载失败，需真机确认；③ Video 接入 framecache 后首次播放需先把帧写入本地文件，进度文案会显示缓存进度，弱网/存储不足时会自动退回远程帧列表；④ 弹幕缓存改为分片 key，旧 `dm_316_*` 仅在再次加载对应视频时迁移清理。
+
+## 2027-01-01（第三轮：app.js 首屏解析减负 / InputMethod 瘦身）
+
+### 1. 先定位 app.js / InputMethod 为什么大
+
+- 基线体积（按 UTF-8 字节）：`build/app.js` 518,128 B，共 6,781 行；其中 `InputMethod.ux` 一个共享模块 **359,744 B**（占 app.js 约 69%），`dic.js` 37,816 B、`dicUtil.js` 2,438 B。
+- `InputMethod.ux` 359,744 B 的构成：
+  - `$app_template$` 模板：**319,208 B（88.7%）**；
+  - `$app_style$` 样式：16,486 B（只有 18 条 class 规则）；
+  - `$app_script$` 脚本/数据：23,585 B。
+- 模板解析（mock `aiot.__ce__/__ci__/__cf__` 遍历）实际只有 **175 个元素**（58 div / 56 image / 41 text / 6 input / 4 list / 4 list-item / 4 scroll / 2 progress）、233 个 `aiot` 调用，键盘键位大多已通过 `keys["full"/"sign"/"sign62"/"full62"/"t9"]` 循环生成；**没有大块内联字库、图片 base64 或重复键盘数据**。
+- 真正的体积大头是 rspack 未压缩产物里的格式化空白：整个 app.js 仅行首缩进就有 378,463 个字符（约总字符数的 75%），模板里大量换行/多层缩进。字库 `dic.js` 实际只有 404 个拼音 key、7,449 个汉字字符（去重后 6,763 个），本身很小。
+- 因此不需要删功能/改模板结构，重点做「去掉无意义空白 + 模板调用去重 + 字库延迟初始化」。
+
+### 2. 改动内容
+
+- `build/app.js`：
+  - 用 Terser 做**仅空白/换行压缩**（`compress:false, mangle:false`，不改写任何表达式、不混淆变量/属性/方法名），整文件 518,128 B → **115,484 B（-402,644 B，-77.7%）**。
+  - `globalThis.__wbSharedModules` 仍为 9 个共享模块，模块 key、导出、`__wbUtil`、`$translateStyle$` 等均保持不变。
+- `InputMethod.ux` 模板瘦身：
+  - 在 `$app_template$` 顶部增加 3 个本地 helper：`__e(tag, opts, children)` → `aiot.__ce__(tag, {__vm__:_vm_, __opts__:opts}, children)`、`__i(opts, fn)` → `aiot.__ci__(...)`、`__f(opts, fn)` → `aiot.__cf__(...)`。
+  - 把 233 处重复的 `aiot.__ce__/__ci__/__cf__` 包装调用改为 helper 调用，输出节点对象与参数结构完全一致（`aiot` 仍作为方法调用，`this` 不变）。
+  - 模板块 319,208 B → **33,843 B（-89.4%）**；整个 `InputMethod.ux` 模块 359,744 B → **44,182 B（-87.7%）**；样式块 16,486 B → 4,012 B，脚本块 23,585 B → 6,056 B。
+- 字库按需初始化（用才加载）：
+  - `dicUtil.js` 删除模块顶层的 `var _dic = __webpack_require__("./src/components/InputMethod/assets/dic.js");`，改为在 `SimpleInputMethod.initDict()` 内首次调用时再 require。
+  - 打开 Search / ChatDetail / PostComment / Manga 时不再执行 404 个拼音 key 的 `dic.js` 字典模块构造；`getSingleHanzi/getHanzi` 首次查询时才加载并构建 `py2hz`/`py2hz2`（`py2hz2` 原本已是懒构建），外部 API 与查询结果不变。
+- 未从 app.js 拆出独立文件，原因：
+  - 3.1.6 rpk 的模块由 manifest 路由的页面入口 + app.js 组织，`$app_require$` 只解析 `@app-module/*` 系统模块；没有可用的动态脚本/eval 加载机制（页面入口是独立包、共享靠 `globalThis`）。
+  - 新增一个共享 JS 文件会使 rpk 条目从 180 变为 181，不符合本轮「验证 180 条目」要求；且 InputMethod 在页面模板中以隐藏状态注册，拆文件后仍会在打开页面时加载。
+  - 因此保留共享表位置，改为体积/解析减负 + 重数据（字典）首次查询才初始化。
+- `build/common/images/icon.png`（尝试压缩，最终保持原文件）：
+  - 确认引用：`manifest.json`/`manifest-watch.json` 的应用图标，以及 15+ 个页面中头像/封面加载失败时的默认占位图，属于全局兜底图标。
+  - 原图 512×512 RGBA、262,981 B、64,897 种 RGBA 颜色、含透明圆角。用 pngjs 做无损重编码最好结果 261,986 B（仅 -995 B，约 -0.4%），原图已接近无损极限；有损调色板量化会损伤渐变和线条清晰度，未采用。
+
+### 3. 验证
+
+- 语法：`node --input-type=module --check` 与复制为 `.mjs` 的 `node --check` 检查新 `build/app.js` 通过。
+- Node 模拟 `$app_require$` 按 Vela 包装加载：
+  - 新 app.js 正常返回 handler，`__wbSharedModules` 9 个共享模块齐全，全部可 require；`manifest` 与 `__wbUtil` 一致。
+  - 全部 29 个页面 JS（含 19 个页面入口/公共入口）在新 app.js 下加载成功，无语法/依赖错误。
+  - InputMethod 工厂正常产出 `template`/`style` 和 20 个组件键；新旧 `style`、`props`/`data`、组件方法 arity 完全一致。
+  - 模板结构对比：在 9 组状态（circle/rect/pill-shaped × QWERTY/T9 × cn/en × numFlag/downFlag/结果列表等）下，新旧模板生成的完整节点树、条件、循环、样式、事件点击调用序列逐项 JSON 相等。
+  - 字典：新旧 `getHanzi` 对 `a/ni/nihao/zhongguo/xian/lv/abc/q/zhuang` 等结果一致；计数验证 `dic.js` 模块在 InputMethod 模块加载后执行次数为 0，首次 `getHanzi` 后为 1（原来打开即 1）；经 Search 页 `getResultByWord("nihao")` 路径同样得到 22 个相同候选字。
+- 重新执行 `& G:\node\node.exe repack.js`：
+  - 生成 `dist\com.example.band.bilibili.lite.debug.3.1.6.rpk`，大小 **1,113,440 B**（上一版 1,125,429 B，-11,989 B；因旧 app.js 的空白在 zip 中本身可压缩，rpk 体积降幅不大，主要收益是**未压缩 JS 的解析/内存成本**）。
+  - 共 **180 条目**（140 文件 + 40 目录）；索引 0/1/116 分别为 `META-INF/`、`META-INF/CERT`、`META-INF/build.txt`；包内 `app.js` 115,484 B。
+  - `META-INF/CERT` 内 `hash.json` 算法 SHA-256、139 个文件摘要，与包内文件逐字节复算：缺失 0、多余 0、不匹配 0。
+- 风险点：
+  - app.js 变成单行压缩产物，源码可读性下降；但未混淆、未压缩语义，模块 key/方法名/字符串均保留，可用原始 6,781 行版本对照排查。
+  - 模板 helper 依赖 `aiot.__ce__/__ci__/__cf__` 现有参数形状，输出已做多状态等价对比，仍需真机验证输入法弹出/触摸渲染。
+  - 字典首次拼音查询时多一次模块首次执行（构建 404 个 key 对象 + py2hz2），首次按键可能有极短延迟（毫秒级），属预期懒加载权衡。
+  - 未连真机验证；未做 app.js 拆分（受 rpk 机制与 180 条目约束）。

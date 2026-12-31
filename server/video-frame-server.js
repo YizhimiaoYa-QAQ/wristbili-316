@@ -37,7 +37,7 @@ function clampInt(value, def, min, max) {
   if (!isFinite(n)) return def
   return Math.max(min, Math.min(max, n))
 }
-const FRAME_RATE = clampInt(process.env.FRAME_RATE, 15, 1, 60)  // 每秒提取帧数，默认 15fps
+const FRAME_RATE = clampInt(process.env.FRAME_RATE, 20, 1, 60)  // 每秒提取帧数，默认 20fps（2027-01-01 从 15 调高）
 // 默认按 120 秒时长计算帧数上限（至少 600 帧）；仍可用 MAX_FRAMES 显式覆盖
 const MAX_FRAMES = parseInt(process.env.MAX_FRAMES, 10) || Math.max(600, FRAME_RATE * 120)
 const FRAME_WIDTH = clampInt(process.env.FRAME_WIDTH, 320, 64, 1280)  // 帧宽度（适配手环屏幕）
