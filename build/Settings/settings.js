@@ -446,6 +446,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 serverAddr: '',
                                 transcodeQuality: 'standard',
                                 transcodeQualityName: '标准',
+                                frameRate: 20,
+                                frameRateName: '20 fps',
                                 bridgeStatusName: '关闭',
                                 accountAvatar: '/common/images/icon.png',
                                 accountName: '未登录',
@@ -499,6 +501,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 this.loadAccountInfo();
                                 this.updateBridgeStatus();
                                 this.loadKeepScreenOn();
+                                this.loadFrameRate();
                             },
                             onShow () {
                                 this.loadAccountInfo();
@@ -615,6 +618,38 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 });
                                 this.updateTranscodeQuality();
                                 this.status = '转码画质已设为：' + this.transcodeQualityName;
+                            },
+                            updateFrameRate () {
+                                this.frameRateName = this.frameRate + ' fps';
+                            },
+                            loadFrameRate () {
+                                var self = this;
+                                _system2.default.get({
+                                    key: 'bili_frame_rate',
+                                    success: function(data) {
+                                        var n = parseInt(data, 10);
+                                        if (15 === n || 20 === n || 25 === n || 30 === n) self.frameRate = n;
+                                        else self.frameRate = 20;
+                                        self.updateFrameRate();
+                                    },
+                                    fail: function() {
+                                        self.frameRate = 20;
+                                        self.updateFrameRate();
+                                    }
+                                });
+                            },
+                            switchFrameRate () {
+                                if (15 === this.frameRate) this.frameRate = 20;
+                                else if (20 === this.frameRate) this.frameRate = 25;
+                                else if (25 === this.frameRate) this.frameRate = 30;
+                                else if (30 === this.frameRate) this.frameRate = 15;
+                                else this.frameRate = 20;
+                                _system2.default.set({
+                                    key: 'bili_frame_rate',
+                                    value: '' + this.frameRate
+                                });
+                                this.updateFrameRate();
+                                this.status = '帧率已设为：' + this.frameRateName;
                             },
                             loadKeepScreenOn () {
                                 var self = this;
@@ -1004,6 +1039,49 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         ],
                                         value: function() {
                                             return _vm_.transcodeQualityName;
+                                        }
+                                    }
+                                }, [])
+                            ]),
+                            aiot.__ce__("div", {
+                                __vm__: _vm_,
+                                __opts__: {
+                                    classList: [
+                                        "setting-card"
+                                    ],
+                                    events: {
+                                        click: function(evt) {
+                                            return _vm_.switchFrameRate(evt);
+                                        }
+                                    }
+                                }
+                            }, [
+                                aiot.__ce__("image", {
+                                    __vm__: _vm_,
+                                    __opts__: {
+                                        classList: [
+                                            "row-icon-img"
+                                        ],
+                                        src: "/common/images/settings_quality.png"
+                                    }
+                                }, []),
+                                aiot.__ce__("text", {
+                                    __vm__: _vm_,
+                                    __opts__: {
+                                        classList: [
+                                            "setting-title"
+                                        ],
+                                        value: "帧率"
+                                    }
+                                }, []),
+                                aiot.__ce__("text", {
+                                    __vm__: _vm_,
+                                    __opts__: {
+                                        classList: [
+                                            "setting-value"
+                                        ],
+                                        value: function() {
+                                            return _vm_.frameRateName;
                                         }
                                     }
                                 }, [])

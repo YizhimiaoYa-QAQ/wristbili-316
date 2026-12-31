@@ -218,3 +218,41 @@
   - 模板 helper 依赖 `aiot.__ce__/__ci__/__cf__` 现有参数形状，输出已做多状态等价对比，仍需真机验证输入法弹出/触摸渲染。
   - 字典首次拼音查询时多一次模块首次执行（构建 404 个 key 对象 + py2hz2），首次按键可能有极短延迟（毫秒级），属预期懒加载权衡。
   - 未连真机验证；未做 app.js 拆分（受 rpk 机制与 180 条目约束）。
+
+## 2027-01-01（第四轮：设置页加「帧率」选项）
+
+### 1. 设置页新增「帧率」
+
+- `build/Settings/settings.js`
+  - 照现有设置行（`setting-card` + 图标 + `setting-title` + `setting-value`）新增「帧率」行，放在「转码画质」之后；图标复用现有 `settings_quality.png`，不新增资源文件（保持 180 条目）。
+  - 选项按 `15 → 20 → 25 → 30 → 15` 循环切换，默认 `20 fps`，与 `server/video-frame-server.js` 的 `FRAME_RATE` 默认 20 对齐；点击即写入 `@system.storage` 的 `bili_frame_rate`（存数值字符串如 `"20"`），并更新状态文案。
+  - `onInit` 调用 `loadFrameRate()` 读取已存值，只接受 15/20/25/30，异常或未设置时回退默认 20；新增 `updateFrameRate` / `switchFrameRate`。
+
+### 2. 客户端请求携带 fps 并使用服务端返回 fps
+
+- `build/app.js`（共享 `playerbase.js` 内的 `framesQuery`）
+  - 在 `bvid/cid/url/cookie` 之后追加 `&fps=<frameRate>`（仅当 `this.frameRate` 在 1~30 内），即自有服务器 `POST/GET /api/frames` 请求会带上所选帧率；`applyServerFps` 仍按服务端返回的 `fps` 计算播放间隔，现有自适应逻辑不变。
+  - 未改 `segmentserver.js` 的 `/prepare?...&sharecode=` 远端路径，远端 segment 服务器不受此次改动影响。
+- `build/Video/video.js`
+  - 新增 `frameRate: 20` 与 `loadRequestedFrameRate(cb)`：进入服务器模式请求前读取 `bili_frame_rate`（默认 20、clamp 1~30），再发起原有 `/api/frames` 请求。
+- `build/Fullscreen/fullscreen.js`
+  - 新增 `frameRate: 20` 与 `loadRequestedFrameRate(cb)`；`loadServerFrames` 保持先判断远端 segment 服务器分支不变，仅自有服务器路径在请求前读取 `bili_frame_rate`。
+
+### 3. 服务器按请求 fps 出帧
+
+- `server/video-frame-server.js`
+  - `GET/POST /api/frames` 接受 `fps` 参数（GET query 或 POST 表单），覆盖该会话默认帧率，clamp 到 1~30；缺省/非法时仍用 `FRAME_RATE`（默认 20）。
+  - 会话对象记录 `fps` 与 `maxFrames`：ffmpeg `-vf fps=<sessionFps>` 按会话帧率出帧；帧数上限未显式设置 `MAX_FRAMES` 时按 `max(600, fps * 120)` 随会话帧率计算，显式 `MAX_FRAMES` 仍优先。
+  - `/api/frames`（新建/复用会话）、`/api/status/:sid`、`/api/frames/:sid`、`/api/frames/:sid/batch` 返回的 `fps` 改为会话自身 fps；同 cid 会话复用条件增加 fps 相同，避免不同帧率误用旧会话；`/api/health` 仍返回默认 `FRAME_RATE` / `LIVE_FPS`。
+
+### 验证
+
+- 语法：`server/video-frame-server.js` 用 `node --check`，`build/app.js`、`build/Settings/settings.js`、`build/Video/video.js`、`build/Fullscreen/fullscreen.js` 用 `node --input-type=module --check` 全部通过。
+- 本地启动 `server/video-frame-server.js`（`PORT=3999`）实测：
+  - `/api/health` 返回 `fps=20, liveFps=5`；
+  - `POST /api/frames` 带 `fps=25` 返回 `fps:25`，`GET /api/status/:sid` 同样返回 `fps:25`；
+  - `fps=99` → 返回 `30`；`fps=0` → 返回 `1`；不带 `fps` → 返回默认 `20`；缺少 `bvid/cid/url` 仍返回 400。
+- 执行 `& G:\node\node.exe repack.js`：生成 `dist\com.example.band.bilibili.lite.debug.3.1.6.rpk`（1,113,980 字节）。
+  - 共 **180 条目**（140 文件 + 40 目录）；索引 0/1/116 分别为 `META-INF/`、`META-INF/CERT`、`META-INF/build.txt`；包内 `app.js` 115,546 B。
+  - 包内 `META-INF/CERT`（9,640 B）可解出 `hash.json`：`SHA-256`、**139** 个文件摘要；与包内文件逐字节复算：缺失 0、多余 0、摘要不匹配 0。
+- 未连真机验证；设置页新增行在长页面中的滚动/可点击性、15/25/30fps 实际流畅度需真机确认。

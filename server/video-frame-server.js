@@ -13,7 +13,7 @@
  *   5. 在手环设置中填入服务器公网 IP:3000
  * 
  * 接口：
- *   GET/POST /api/frames?bvid=XXX&cid=XXX&url=XXX&cookie=XXX  → 启动解码并返回会话/帧列表（POST 支持表单体）
+ *   GET/POST /api/frames?bvid=XXX&cid=XXX&url=XXX&cookie=XXX[&fps=15~30]  → 启动解码并返回会话/帧列表（POST 支持表单体）
  *   GET  /api/status/:sessionId                                → 查询解码状态（含 fps 字段）
  *   GET  /api/frames/:sessionId                                → 查询解码状态（3.1.6 协议别名）
  *   GET  /api/frames/:sessionId/batch?start=0&count=30         → 批量获取多帧（base64 data URI 数组）
@@ -38,8 +38,9 @@ function clampInt(value, def, min, max) {
   return Math.max(min, Math.min(max, n))
 }
 const FRAME_RATE = clampInt(process.env.FRAME_RATE, 20, 1, 60)  // 每秒提取帧数，默认 20fps（2027-01-01 从 15 调高）
+const MAX_FRAMES_ENV = parseInt(process.env.MAX_FRAMES, 10) || 0
 // 默认按 120 秒时长计算帧数上限（至少 600 帧）；仍可用 MAX_FRAMES 显式覆盖
-const MAX_FRAMES = parseInt(process.env.MAX_FRAMES, 10) || Math.max(600, FRAME_RATE * 120)
+const MAX_FRAMES = MAX_FRAMES_ENV || Math.max(600, FRAME_RATE * 120)
 const FRAME_WIDTH = clampInt(process.env.FRAME_WIDTH, 320, 64, 1280)  // 帧宽度（适配手环屏幕）
 const FRAME_HEIGHT = clampInt(process.env.FRAME_HEIGHT, 180, 36, 720)  // 帧高度
 const JPEG_QUALITY = clampInt(process.env.JPEG_QUALITY, 6, 2, 31)  // ffmpeg -q:v，越小越清晰/越大文件
@@ -56,6 +57,12 @@ const LIVE_IDLE_MS = 30 * 1000  // 30秒无请求自动停止 ffmpeg
 const LIVE_MAX_BUFFER = 4 * 1024 * 1024
 const JPEG_SOI = Buffer.from([0xff, 0xd8])
 const JPEG_EOI = Buffer.from([0xff, 0xd9])
+
+// 请求可通过 fps 参数覆盖本次会话的出帧率（1~30，缺省用 FRAME_RATE）
+function parseRequestedFps(value, fallback) {
+  if (value === null || value === undefined || value === '') return fallback
+  return clampInt(value, fallback, 1, 30)
+}
 
 // 确保输出目录存在
 if (!fs.existsSync(OUTPUT_DIR)) {
@@ -402,12 +409,14 @@ function decodeVideoToFrames(videoUrl, sessionId, cookie) {
     
     // ffmpeg 命令：提取帧，缩放到手环尺寸
     // -headers: B站视频流需要 Referer 否则 403
+    const sessionFps = session.fps || FRAME_RATE
+    const sessionMaxFrames = session.maxFrames || MAX_FRAMES
     const ffmpegPath = process.env.FFMPEG_PATH || 'ffmpeg'
     const ffmpegArgs = [
       '-headers', 'Referer: https://www.bilibili.com/\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\r\n',
       '-i', videoUrl,
-      '-vf', `fps=${FRAME_RATE},scale=${FRAME_WIDTH}:${FRAME_HEIGHT}`,
-      '-frames:v', String(MAX_FRAMES),
+      '-vf', `fps=${sessionFps},scale=${FRAME_WIDTH}:${FRAME_HEIGHT}`,
+      '-frames:v', String(sessionMaxFrames),
       '-q:v', String(JPEG_QUALITY),
       '-y',
       '-start_number', '1',
@@ -503,7 +512,7 @@ function sessionStatusPayload(sessionId, sess) {
     status: sess.status,
     totalFrames: sess.totalFrames || 0,
     decodedFrames: sess.decodedFrames || 0,
-    fps: FRAME_RATE,
+    fps: sess.fps || FRAME_RATE,
     frames: sess.frames || [],
     error: sess.error || null
   }
@@ -557,6 +566,7 @@ const server = http.createServer(async (req, res) => {
     const cid = getParam('cid')
     const cookie = getParam('cookie')
     const suppliedUrl = getParam('url')
+    const requestedFps = parseRequestedFps(getParam('fps'), FRAME_RATE)
 
     if (!bvid && !cid && !suppliedUrl) {
       res.writeHead(400, { 'Content-Type': 'application/json' })
@@ -581,7 +591,7 @@ const server = http.createServer(async (req, res) => {
       let existingSession = null
       if (actualCid) {
         for (const [id, sess] of sessions) {
-          if (sess.cid === actualCid && (sess.status === 'ready' || sess.status === 'decoding')) {
+          if (sess.cid === actualCid && (sess.fps || FRAME_RATE) === requestedFps && (sess.status === 'ready' || sess.status === 'decoding')) {
             existingSession = id
             break
           }
@@ -596,7 +606,7 @@ const server = http.createServer(async (req, res) => {
           status: sess.status,
           totalFrames: sess.totalFrames || 0,
           decodedFrames: sess.decodedFrames || 0,
-          fps: FRAME_RATE,
+          fps: sess.fps || FRAME_RATE,
           frames: sess.frames || [],
           error: sess.error || null
         }))
@@ -614,6 +624,8 @@ const server = http.createServer(async (req, res) => {
         decodedFrames: 0,
         frames: [],
         error: null,
+        fps: requestedFps,
+        maxFrames: MAX_FRAMES_ENV || Math.max(600, requestedFps * 120),
         createdAt: Date.now()
       })
 
@@ -644,7 +656,7 @@ const server = http.createServer(async (req, res) => {
         status: 'decoding',
         totalFrames: 0,
         decodedFrames: 0,
-        fps: FRAME_RATE,
+        fps: requestedFps,
         frames: []
       }))
     } catch (err) {
@@ -697,7 +709,7 @@ const server = http.createServer(async (req, res) => {
     res.end(JSON.stringify({
       sessionId,
       status: sess.status,
-      fps: FRAME_RATE,
+      fps: sess.fps || FRAME_RATE,
       start,
       count: payload.length,
       total,

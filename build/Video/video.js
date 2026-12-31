@@ -602,6 +602,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 frameDelay: 33,
                                 baseFrameDelay: 33,
                                 serverFps: 0,
+                                frameRate: 20,
                                 pendingSince: 0,
                                 stableStreak: 0,
                                 playCount: 0,
@@ -982,15 +983,40 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             },
                             loadServerFrames () {
                                 var self = this;
+                                this.loadRequestedFrameRate(function() {
+                                    _system2.default.get({
+                                        key: 'bili_server_addr',
+                                        success: function(data) {
+                                            var addr = '';
+                                            if (data && data.replace(/\s/g, '').length > 0) addr = self.normalizeServerBase(data);
+                                            self.startWithServerAddr(addr || DEFAULT_SERVER_ADDR);
+                                        },
+                                        fail: function() {
+                                            self.startWithServerAddr(DEFAULT_SERVER_ADDR);
+                                        }
+                                    });
+                                });
+                            },
+                            loadRequestedFrameRate (cb) {
+                                var self = this;
+                                var done = function() {
+                                    if (cb) {
+                                        cb();
+                                        cb = null;
+                                    }
+                                };
                                 _system2.default.get({
-                                    key: 'bili_server_addr',
+                                    key: 'bili_frame_rate',
                                     success: function(data) {
-                                        var addr = '';
-                                        if (data && data.replace(/\s/g, '').length > 0) addr = self.normalizeServerBase(data);
-                                        self.startWithServerAddr(addr || DEFAULT_SERVER_ADDR);
+                                        var f = parseInt(data, 10);
+                                        if (!f || f < 1) f = 20;
+                                        if (f > 30) f = 30;
+                                        self.frameRate = f;
+                                        done();
                                     },
                                     fail: function() {
-                                        self.startWithServerAddr(DEFAULT_SERVER_ADDR);
+                                        self.frameRate = 20;
+                                        done();
                                     }
                                 });
                             },

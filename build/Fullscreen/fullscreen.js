@@ -592,6 +592,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 frameDelay: 33,
                                 baseFrameDelay: 33,
                                 serverFps: 0,
+                                frameRate: 20,
                                 pendingSince: 0,
                                 stableStreak: 0,
                                 videoUrl: ''
@@ -762,13 +763,38 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 var addr = this.serverAddr || DEFAULT_SERVER_ADDR;
                                 this.serverAddr = addr;
                                 if (_segmentserver.default.isSegmentServer(addr)) return void this.startServerSegments(addr);
+                                this.loadRequestedFrameRate(function() {
+                                    _system2.default.get({
+                                        key: 'bili_cookie',
+                                        success: function(cookie) {
+                                            self.requestServerFrames(addr, cookie || '', 0);
+                                        },
+                                        fail: function() {
+                                            self.requestServerFrames(addr, '', 0);
+                                        }
+                                    });
+                                });
+                            },
+                            loadRequestedFrameRate (cb) {
+                                var self = this;
+                                var done = function() {
+                                    if (cb) {
+                                        cb();
+                                        cb = null;
+                                    }
+                                };
                                 _system2.default.get({
-                                    key: 'bili_cookie',
-                                    success: function(cookie) {
-                                        self.requestServerFrames(addr, cookie || '', 0);
+                                    key: 'bili_frame_rate',
+                                    success: function(data) {
+                                        var f = parseInt(data, 10);
+                                        if (!f || f < 1) f = 20;
+                                        if (f > 30) f = 30;
+                                        self.frameRate = f;
+                                        done();
                                     },
                                     fail: function() {
-                                        self.requestServerFrames(addr, '', 0);
+                                        self.frameRate = 20;
+                                        done();
                                     }
                                 });
                             },
