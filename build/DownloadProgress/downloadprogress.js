@@ -567,7 +567,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             frameList: []
                         },
                         onInit () {
-                            this.displayPic = this.cleanImageUrl(this.pic) || '/common/images/icon.png';
+                            this.displayPic = this.buildDisplayPic(this.pic) || '/common/images/icon.png';
                             this.startDownload();
                         },
                         cleanImageUrl (url) {
@@ -575,6 +575,12 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             if (0 !== url.indexOf('http') && 0 === url.indexOf('//')) url = 'https:' + url;
                             if (url.indexOf('@') > 0) url = url.split('@')[0];
                             return url;
+                        },
+                        buildDisplayPic (url) {
+                            var cover = this.cleanImageUrl(url);
+                            if (!cover) return '';
+                            if (cover.indexOf('hdslb.com') > 0 || cover.indexOf('biliimg.com') > 0) return cover + '@160w_96h_1e_1c.jpg';
+                            return cover;
                         },
                         startDownload () {
                             var self = this;
@@ -615,7 +621,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         self.aid = data.data.aid ? '' + data.data.aid : '';
                                         if (data.data.pic) {
                                             self.pic = data.data.pic;
-                                            self.displayPic = self.cleanImageUrl(self.pic);
+                                            self.displayPic = self.buildDisplayPic(self.pic);
                                         }
                                         if (!self.title || 'B站视频' === self.title) self.title = data.data.title || self.title;
                                         if (data.data.owner) {
@@ -662,7 +668,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         }
                                         if (data.data.pic && '/common/images/icon.png' === self.pic) {
                                             self.pic = data.data.pic;
-                                            self.displayPic = self.cleanImageUrl(self.pic);
+                                            self.displayPic = self.buildDisplayPic(self.pic);
                                         }
                                     }
                                 },

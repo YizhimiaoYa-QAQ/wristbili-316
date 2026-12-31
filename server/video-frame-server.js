@@ -13,13 +13,15 @@
  *   5. 在手环设置中填入服务器公网 IP:3000
  * 
  * 接口：
- *   GET  /api/frames?bvid=XXX&cid=XXX&cookie=XXX  → 启动解码并返回会话/帧列表
- *   GET  /api/frame/:sessionId/:index              → 获取单帧图片
- *   GET  /api/status/:sessionId                    → 查询解码状态
- *   GET  /api/live/status?room_id=XXX              → 启动/查询直播实时取帧（可选功能，ffmpeg 解码直播流）
- *   GET  /api/live/frame?room_id=XXX               → 获取直播最新一帧 JPEG
- *   GET  /api/live/stop?room_id=XXX                → 停止该直播间的取帧会话
- *   GET  /api/health                               → 健康检查
+ *   GET/POST /api/frames?bvid=XXX&cid=XXX&url=XXX&cookie=XXX  → 启动解码并返回会话/帧列表（POST 支持表单体）
+ *   GET  /api/status/:sessionId                                → 查询解码状态（含 fps 字段）
+ *   GET  /api/frames/:sessionId                                → 查询解码状态（3.1.6 协议别名）
+ *   GET  /api/frames/:sessionId/batch?start=0&count=30         → 批量获取多帧（base64 data URI 数组）
+ *   GET  /api/frame/:sessionId/:index                          → 获取单帧 JPEG 图片（1 起始）
+ *   GET  /api/live/status?room_id=XXX                          → 启动/查询直播实时取帧（含 fps/seq）
+ *   GET  /api/live/frame?room_id=XXX[&seq=N]                   → 获取直播指定 seq（或最新一帧）JPEG
+ *   GET  /api/live/stop?room_id=XXX                            → 停止该直播间的取帧会话
+ *   GET  /api/health                                           → 健康检查
  */
 
 const http = require('http')
@@ -30,17 +32,26 @@ const fs = require('fs')
 const os = require('os')
 
 const PORT = process.env.PORT || 3000
-const FRAME_RATE = parseInt(process.env.FRAME_RATE) || 2  // 每秒提取帧数
-const MAX_FRAMES = parseInt(process.env.MAX_FRAMES) || 600  // 最多帧数
-const FRAME_WIDTH = 320  // 帧宽度（适配手环屏幕）
-const FRAME_HEIGHT = 180  // 帧高度
+function clampInt(value, def, min, max) {
+  const n = parseInt(value, 10)
+  if (!isFinite(n)) return def
+  return Math.max(min, Math.min(max, n))
+}
+const FRAME_RATE = clampInt(process.env.FRAME_RATE, 15, 1, 60)  // 每秒提取帧数，默认 15fps
+// 默认按 120 秒时长计算帧数上限（至少 600 帧）；仍可用 MAX_FRAMES 显式覆盖
+const MAX_FRAMES = parseInt(process.env.MAX_FRAMES, 10) || Math.max(600, FRAME_RATE * 120)
+const FRAME_WIDTH = clampInt(process.env.FRAME_WIDTH, 320, 64, 1280)  // 帧宽度（适配手环屏幕）
+const FRAME_HEIGHT = clampInt(process.env.FRAME_HEIGHT, 180, 36, 720)  // 帧高度
+const JPEG_QUALITY = clampInt(process.env.JPEG_QUALITY, 6, 2, 31)  // ffmpeg -q:v，越小越清晰/越大文件
 const OUTPUT_DIR = path.join(os.tmpdir(), 'wristbili_frames')
 const SESSION_TIMEOUT = 30 * 60 * 1000  // 30分钟过期
 
-// 直播取帧（可选功能）：默认目标 3fps，输出 312x176 JPEG，手环端按最新 seq 拉取
-const LIVE_FPS = parseInt(process.env.LIVE_FPS) || 3
-const LIVE_WIDTH = 312
-const LIVE_HEIGHT = 176
+// 直播取帧（可选功能）：默认目标 5fps，输出 312x176 JPEG，按 seq 环形缓冲，手环端按 seq 顺序拉取
+const LIVE_FPS = clampInt(process.env.LIVE_FPS, 5, 1, 30)
+const LIVE_WIDTH = clampInt(process.env.LIVE_WIDTH, 312, 64, 1280)
+const LIVE_HEIGHT = clampInt(process.env.LIVE_HEIGHT, 176, 36, 720)
+const LIVE_QUALITY = clampInt(process.env.LIVE_QUALITY, 6, 2, 31)
+const LIVE_BUFFER_FRAMES = clampInt(process.env.LIVE_BUFFER_FRAMES, 60, 8, 300)
 const LIVE_IDLE_MS = 30 * 1000  // 30秒无请求自动停止 ffmpeg
 const LIVE_MAX_BUFFER = 4 * 1024 * 1024
 const JPEG_SOI = Buffer.from([0xff, 0xd8])
@@ -240,9 +251,20 @@ function attachJpegParser(session) {
       }
       const frame = Buffer.from(buf.slice(0, end + 2))
       buf = buf.slice(end + 2)
+      const nextSeq = session.seq + 1
+      const now = Date.now()
+      if (!session.frames) session.frames = []
+      session.frames.push({
+        seq: nextSeq,
+        data: frame,
+        ts: now
+      })
+      if (session.frames.length > LIVE_BUFFER_FRAMES) {
+        session.frames.splice(0, session.frames.length - LIVE_BUFFER_FRAMES)
+      }
       session.frame = frame
-      session.seq += 1
-      session.lastFrameAt = Date.now()
+      session.seq = nextSeq
+      session.lastFrameAt = now
       session.status = 'streaming'
       session.error = ''
     }
@@ -277,7 +299,7 @@ async function startLiveFfmpeg(session) {
       '-headers', 'Referer: https://live.bilibili.com/\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\r\n',
       '-i', streamUrl,
       '-vf', `fps=${LIVE_FPS},scale=${LIVE_WIDTH}:${LIVE_HEIGHT}`,
-      '-q:v', '6',
+      '-q:v', String(LIVE_QUALITY),
       '-f', 'image2pipe',
       '-vcodec', 'mjpeg',
       '-'
@@ -345,6 +367,7 @@ function ensureLiveSession(roomId, force) {
     status: 'starting',
     seq: 0,
     frame: null,
+    frames: [],
     lastFrameAt: 0,
     createdAt: now,
     lastAccess: now,
@@ -379,17 +402,19 @@ function decodeVideoToFrames(videoUrl, sessionId, cookie) {
     
     // ffmpeg 命令：提取帧，缩放到手环尺寸
     // -headers: B站视频流需要 Referer 否则 403
+    const ffmpegPath = process.env.FFMPEG_PATH || 'ffmpeg'
     const ffmpegArgs = [
       '-headers', 'Referer: https://www.bilibili.com/\r\nUser-Agent: Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36\r\n',
       '-i', videoUrl,
       '-vf', `fps=${FRAME_RATE},scale=${FRAME_WIDTH}:${FRAME_HEIGHT}`,
       '-frames:v', String(MAX_FRAMES),
-      '-q:v', '5',
+      '-q:v', String(JPEG_QUALITY),
       '-y',
+      '-start_number', '1',
       framePattern
     ]
 
-    const ffmpeg = spawn('ffmpeg', ffmpegArgs, {
+    const ffmpeg = spawn(ffmpegPath, ffmpegArgs, {
       stdio: ['ignore', 'pipe', 'pipe']
     })
 
@@ -453,6 +478,45 @@ function genSessionId() {
   return Date.now().toString(36) + Math.random().toString(36).substr(2, 6)
 }
 
+/**
+ * 读取 POST 请求体（表单 / 纯文本，限制 64KB）
+ */
+function readRequestBody(req) {
+  return new Promise((resolve) => {
+    let body = ''
+    let size = 0
+    req.on('data', (chunk) => {
+      size += chunk.length
+      if (size > 64 * 1024) return
+      body += chunk.toString('utf8')
+    })
+    req.on('end', () => resolve(body))
+    req.on('error', () => resolve(body))
+  })
+}
+
+const FRAME_SID_RE = /^[a-zA-Z0-9_-]+$/
+
+function sessionStatusPayload(sessionId, sess) {
+  return {
+    sessionId,
+    status: sess.status,
+    totalFrames: sess.totalFrames || 0,
+    decodedFrames: sess.decodedFrames || 0,
+    fps: FRAME_RATE,
+    frames: sess.frames || [],
+    error: sess.error || null
+  }
+}
+
+function readFrameDataUri(sessionDir, frameNum) {
+  const paddedNum = String(frameNum).padStart(4, '0')
+  const framePath = path.join(sessionDir, `frame_${paddedNum}.jpg`)
+  if (!fs.existsSync(framePath)) return null
+  const buf = fs.readFileSync(framePath)
+  return 'data:image/jpeg;base64,' + buf.toString('base64')
+}
+
 // 创建 HTTP 服务器
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`)
@@ -472,19 +536,31 @@ const server = http.createServer(async (req, res) => {
   // 健康检查
   if (pathname === '/api/health') {
     res.writeHead(200, { 'Content-Type': 'application/json' })
-    res.end(JSON.stringify({ status: 'ok', ip: getLocalIP(), port: PORT }))
+    res.end(JSON.stringify({ status: 'ok', ip: getLocalIP(), port: PORT, fps: FRAME_RATE, liveFps: LIVE_FPS }))
     return
   }
 
   // 获取帧列表（启动解码）
   if (pathname === '/api/frames') {
-    const bvid = url.searchParams.get('bvid') || ''
-    const cid = url.searchParams.get('cid') || ''
-    const cookie = url.searchParams.get('cookie') || ''
+    // 3.1.6 客户端优先用 POST x-www-form-urlencoded 提交 bvid/cid/url/cookie，也兼容 GET 查询参数
+    let bodyParams = null
+    if (req.method === 'POST' || req.method === 'PUT') {
+      const body = await readRequestBody(req)
+      bodyParams = new URLSearchParams(body)
+    }
+    function getParam(name) {
+      const fromBody = bodyParams ? bodyParams.get(name) : ''
+      if (fromBody) return fromBody
+      return url.searchParams.get(name) || ''
+    }
+    const bvid = getParam('bvid')
+    const cid = getParam('cid')
+    const cookie = getParam('cookie')
+    const suppliedUrl = getParam('url')
 
-    if (!bvid && !cid) {
+    if (!bvid && !cid && !suppliedUrl) {
       res.writeHead(400, { 'Content-Type': 'application/json' })
-      res.end(JSON.stringify({ error: '缺少 bvid 或 cid 参数' }))
+      res.end(JSON.stringify({ error: '缺少 bvid / cid / url 参数' }))
       return
     }
 
@@ -495,7 +571,7 @@ const server = http.createServer(async (req, res) => {
         const videoInfo = await getVideoInfo(bvid, cookie)
         actualCid = videoInfo.cid ? String(videoInfo.cid) : ''
       }
-      if (!actualCid) {
+      if (!actualCid && !(suppliedUrl && /^https?:\/\//i.test(suppliedUrl))) {
         res.writeHead(400, { 'Content-Type': 'application/json' })
         res.end(JSON.stringify({ error: '无法获取 cid' }))
         return
@@ -503,10 +579,12 @@ const server = http.createServer(async (req, res) => {
 
       // 检查是否已有同 cid 的会话（解码中或已完成都复用，避免重复起 ffmpeg）
       let existingSession = null
-      for (const [id, sess] of sessions) {
-        if (sess.cid === actualCid && (sess.status === 'ready' || sess.status === 'decoding')) {
-          existingSession = id
-          break
+      if (actualCid) {
+        for (const [id, sess] of sessions) {
+          if (sess.cid === actualCid && (sess.status === 'ready' || sess.status === 'decoding')) {
+            existingSession = id
+            break
+          }
         }
       }
 
@@ -516,8 +594,11 @@ const server = http.createServer(async (req, res) => {
         res.end(JSON.stringify({
           sessionId: existingSession,
           status: sess.status,
-          totalFrames: sess.totalFrames,
-          frames: sess.frames
+          totalFrames: sess.totalFrames || 0,
+          decodedFrames: sess.decodedFrames || 0,
+          fps: FRAME_RATE,
+          frames: sess.frames || [],
+          error: sess.error || null
         }))
         return
       }
@@ -532,11 +613,15 @@ const server = http.createServer(async (req, res) => {
         totalFrames: 0,
         decodedFrames: 0,
         frames: [],
+        error: null,
         createdAt: Date.now()
       })
 
-      // 异步开始解码
-      getPlayUrl(bvid, actualCid, cookie)
+      // 异步开始解码：客户端已给直链则直接用，否则向 B 站取播放地址
+      var urlPromise = suppliedUrl && /^https?:\/\//i.test(suppliedUrl)
+        ? Promise.resolve({ url: suppliedUrl, type: 'direct' })
+        : getPlayUrl(bvid, actualCid, cookie)
+      urlPromise
         .then(({ url: videoUrl }) => {
           return decodeVideoToFrames(videoUrl, sessionId, cookie)
         })
@@ -558,6 +643,8 @@ const server = http.createServer(async (req, res) => {
         sessionId,
         status: 'decoding',
         totalFrames: 0,
+        decodedFrames: 0,
+        fps: FRAME_RATE,
         frames: []
       }))
     } catch (err) {
@@ -577,15 +664,61 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: '会话不存在' }))
       return
     }
-    res.writeHead(200, { 'Content-Type': 'application/json' })
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    res.end(JSON.stringify(sessionStatusPayload(sessionId, sess)))
+    return
+  }
+
+  // 批量取帧（3.1.6 framecache 协议）：GET /api/frames/{sid}/batch?start=0&count=30
+  // 返回 JSON { frames: ["data:image/jpeg;base64,..."] }，start 为 0 起始帧下标
+  const batchMatch = pathname.match(/^\/api\/frames\/([^/]+)\/batch$/)
+  if (batchMatch) {
+    const sessionId = batchMatch[1]
+    const sess = FRAME_SID_RE.test(sessionId) ? sessions.get(sessionId) : null
+    if (!sess) {
+      res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify({ error: '会话不存在' }))
+      return
+    }
+    const start = Math.max(0, clampInt(url.searchParams.get('start'), 0, 0, 10000000))
+    const count = clampInt(url.searchParams.get('count'), 30, 1, 60)
+    const total = sess.totalFrames || 0
+    const payload = []
+    if (sess.status === 'ready' && total > 0) {
+      const sessionDir = path.join(OUTPUT_DIR, sessionId)
+      const end = Math.min(total, start + count)
+      for (let i = start; i < end; i++) {
+        const dataUri = readFrameDataUri(sessionDir, i + 1)
+        if (!dataUri) continue
+        payload.push(dataUri)
+      }
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
     res.end(JSON.stringify({
       sessionId,
       status: sess.status,
-      totalFrames: sess.totalFrames,
-      decodedFrames: sess.decodedFrames,
-      frames: sess.frames,
+      fps: FRAME_RATE,
+      start,
+      count: payload.length,
+      total,
+      frames: payload,
       error: sess.error || null
     }))
+    return
+  }
+
+  // 会话状态别名（3.1.6 协议）：GET /api/frames/{sid}
+  const framesMetaMatch = pathname.match(/^\/api\/frames\/([^/]+)$/)
+  if (framesMetaMatch) {
+    const sessionId = framesMetaMatch[1]
+    const sess = FRAME_SID_RE.test(sessionId) ? sessions.get(sessionId) : null
+    if (!sess) {
+      res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+      res.end(JSON.stringify({ error: '会话不存在' }))
+      return
+    }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+    res.end(JSON.stringify(sessionStatusPayload(sessionId, sess)))
     return
   }
 
@@ -609,7 +742,7 @@ const server = http.createServer(async (req, res) => {
     }
 
     const img = fs.readFileSync(framePath)
-    res.writeHead(200, { 'Content-Type': 'image/jpeg' })
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': img.length })
     res.end(img)
     return
   }
@@ -632,6 +765,8 @@ const server = http.createServer(async (req, res) => {
       room_id: roomId,
       fps: LIVE_FPS,
       seq: sess.seq,
+      buffered: sess.frames ? sess.frames.length : 0,
+      oldestSeq: sess.frames && sess.frames.length ? sess.frames[0].seq : 0,
       updatedAt: sess.lastFrameAt || 0,
       frameUrl: sess.frame ? `/api/live/frame?room_id=${roomId}&seq=${sess.seq}` : '',
       error: sess.error || ''
@@ -653,14 +788,38 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: '暂无可用的直播画面' }))
       return
     }
+    // 支持按 seq 取帧（手环端多槽按序预取）；不带 seq 时返回最新一帧（兼容旧客户端）
+    const seqParam = url.searchParams.get('seq')
+    let entry = null
+    if (seqParam !== null && /^\d+$/.test(seqParam)) {
+      const wantSeq = parseInt(seqParam, 10)
+      const list = sess.frames || []
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].seq === wantSeq) {
+          entry = list[i]
+          break
+        }
+      }
+      if (!entry) {
+        res.writeHead(404, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' })
+        res.end(JSON.stringify({ error: '帧尚未生成或已过期', seq: sess.seq, status: sess.status }))
+        return
+      }
+    } else {
+      entry = {
+        seq: sess.seq,
+        data: sess.frame,
+        ts: sess.lastFrameAt
+      }
+    }
     res.writeHead(200, {
       'Content-Type': 'image/jpeg',
-      'Content-Length': sess.frame.length,
+      'Content-Length': entry.data.length,
       'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'X-Frame-Seq': String(sess.seq),
-      'X-Frame-Time': String(sess.lastFrameAt)
+      'X-Frame-Seq': String(entry.seq),
+      'X-Frame-Time': String(entry.ts || 0)
     })
-    res.end(sess.frame)
+    res.end(entry.data)
     return
   }
 
@@ -718,6 +877,8 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`  帧率:     ${FRAME_RATE} fps`)
   console.log(`  最大帧数:  ${MAX_FRAMES}`)
   console.log(`  帧尺寸:   ${FRAME_WIDTH}x${FRAME_HEIGHT}`)
+  console.log(`  JPEG质量:  q:v=${JPEG_QUALITY}`)
+  console.log(`  直播帧率: ${LIVE_FPS} fps（${LIVE_WIDTH}x${LIVE_HEIGHT}, 缓冲 ${LIVE_BUFFER_FRAMES} 帧）`)
   console.log(`  临时目录:  ${OUTPUT_DIR}`)
   console.log('───────────────────────────────────────────')
   console.log('  在手环设置 → 播放源 → 服务器')

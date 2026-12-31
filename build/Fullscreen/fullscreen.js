@@ -713,7 +713,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 var sessionId = options.sessionId;
                                 var total = options.total;
                                 var dir = 'internal://files/wristbili/' + sessionId + '/';
-                                var batchSize = 30;
+                                var batchSize = 40;
                                 var start = 0;
                                 var list = [];
                                 var finished = false;
@@ -769,7 +769,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 }
                                 function singleNext() {
                                     var base = start;
-                                    var concurrency = 4;
+                                    var concurrency = 6;
                                     var nextIndex = base;
                                     var inFlight = 0;
                                     var completed = 0;
@@ -1489,6 +1489,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             };
                         }
                         const DEFAULT_SERVER_ADDR = _segmentserver.default.defaultAddr;
+                        var SLOT_COUNT = 8;
                         var _default = exports.default = {
                             private: {
                                 bvid: '',
@@ -1500,11 +1501,17 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 frame2: '/common/images/icon.png',
                                 frame3: '/common/images/icon.png',
                                 frame4: '/common/images/icon.png',
+                                frame5: '/common/images/icon.png',
+                                frame6: '/common/images/icon.png',
+                                frame7: '/common/images/icon.png',
                                 opacity0: 1,
                                 opacity1: 0,
                                 opacity2: 0,
                                 opacity3: 0,
                                 opacity4: 0,
+                                opacity5: 0,
+                                opacity6: 0,
+                                opacity7: 0,
                                 frontSlot: 0,
                                 swapWaiting: false,
                                 stallTimer: null,
@@ -1568,6 +1575,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 serverPollTimer: null,
                                 serverSegmentCancel: null,
                                 frameDelay: 33,
+                                baseFrameDelay: 33,
+                                serverFps: 0,
+                                pendingSince: 0,
+                                stableStreak: 0,
                                 videoUrl: ''
                             },
                             onInit () {
@@ -1576,7 +1587,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 this.videoUrl = this.videoUrl || '';
                                 this.title = this.title || '';
                                 this.pic = this.pic || '/common/images/icon.png';
-                                this.showStaticFrame(this.cleanImageUrl(this.pic) || '/common/images/icon.png');
+                                this.showStaticFrame(this.buildStaticCover(this.pic) || '/common/images/icon.png');
                                 this.loadDanmakuState();
                                 this.loadTranscodeQuality();
                                 if ((true === this.serverMode || 'true' === this.serverMode) && this.bvid) {
@@ -1595,6 +1606,13 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             },
                             onShow () {
                                 this.applyKeepScreenOn();
+                                if (this.frameList.length > 1 && !this.isPaused && this.frameIndex >= 0 && !this.frameTimer) this.restartPlayback();
+                                if (this.danmakuOn && this.showDanmaku && this.danmakuList.length > 0 && !this.danmakuTimer) this.startDanmakuScroll();
+                            },
+                            onHide () {
+                                this.clearFrameTimer();
+                                this.clearStallTimer();
+                                this.stopDanmakuScroll();
                             },
                             applyKeepScreenOn () {
                                 _system2.default.get({
@@ -1688,6 +1706,12 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 if (url.indexOf('@') > 0) url = url.split('@')[0];
                                 return url;
                             },
+                            buildStaticCover (url) {
+                                var cover = this.cleanImageUrl(url);
+                                if (!cover) return '';
+                                if (cover.indexOf('hdslb.com') > 0 || cover.indexOf('biliimg.com') > 0) return cover + '@336w_189h_1e_1c.jpg';
+                                return cover;
+                            },
                             loadCidThenShot () {
                                 var self = this;
                                 _fetchbridge.default.fetch({
@@ -1702,7 +1726,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                             self.videoDuration = data.data.duration || 0;
                                             if (data.data.pic) {
                                                 self.pic = data.data.pic;
-                                                self.showStaticFrame(self.cleanImageUrl(self.pic));
+                                                self.showStaticFrame(self.buildStaticCover(self.pic));
                                             }
                                             if (!self.title && data.data.title) self.title = data.data.title;
                                             if (self.cid) self.loadVideoShot();
@@ -1729,6 +1753,40 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 var key = this.serverKey(addr);
                                 var qs = (key ? key : '') + (query ? (key ? '&' : '') + query : '');
                                 return base + path + (qs ? '?' + qs : '');
+                            },
+                            applyServerFps (fps, fallback) {
+                                var f = parseInt(fps, 10);
+                                if (!f || f < 1) f = fallback || 15;
+                                if (f > 30) f = 30;
+                                this.serverFps = f;
+                                var delay = Math.max(16, Math.round(1000 / f));
+                                this.baseFrameDelay = delay;
+                                this.frameDelay = delay;
+                                this.pendingSince = 0;
+                                this.stableStreak = 0;
+                            },
+                            noteSlowFrame () {
+                                this.stableStreak = 0;
+                                var base = this.baseFrameDelay || this.frameDelay || 33;
+                                var cur = this.frameDelay || base;
+                                var max = Math.max(base * 4, 1000);
+                                if (cur < max) {
+                                    var next = Math.round(cur * 1.15);
+                                    if (next <= cur) next = cur + 1;
+                                    if (next > max) next = max;
+                                    this.frameDelay = next;
+                                }
+                            },
+                            noteSmoothFrame () {
+                                this.stableStreak = (this.stableStreak || 0) + 1;
+                                if (this.stableStreak < 25) return;
+                                this.stableStreak = 0;
+                                var base = this.baseFrameDelay || this.frameDelay || 33;
+                                if (this.frameDelay > base) {
+                                    var next = Math.round(this.frameDelay * 0.92);
+                                    if (next < base) next = base;
+                                    this.frameDelay = next;
+                                }
                             },
                             fallbackToTranscode (msg) {
                                 this.frameInfo = msg + '，已自动切换转码拆帧';
@@ -1820,7 +1878,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                             return;
                                         }
                                         self.frameList = result.frameList;
-                                        self.frameDelay = Math.max(40, Math.round(1000 / (result.fps || 4)));
+                                        self.applyServerFps(result.fps || 4);
                                         self.framesReady = true;
                                         self.tryStartPlayback();
                                         console.log('[FRAME] fullscreen frames=' + result.total);
@@ -1858,7 +1916,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         }
                                         if (data && data.sessionId) {
                                             self.serverSessionId = data.sessionId;
-                                            if ('ready' === data.status && data.frames && data.frames.length > 0) self.buildServerFrameList(addr, data.frames, data.sessionId);
+                                            if (data.fps) self.serverFps = parseInt(data.fps, 10) || self.serverFps;
+                                            if ('ready' === data.status && data.frames && data.frames.length > 0) self.buildServerFrameList(addr, data.frames, data.sessionId, data.fps || self.serverFps);
                                             else self.pollServerStatus(addr, data.sessionId);
                                         } else if (attempt < 2) setTimeout(function() {
                                             self.requestServerFrames(addr, cookie, attempt + 1);
@@ -1904,7 +1963,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                             if (data && 'ready' === data.status && data.frames && data.frames.length > 0) {
                                                 clearInterval(self.serverPollTimer);
                                                 self.serverPollTimer = null;
-                                                self.buildServerFrameList(addr, data.frames, sessionId);
+                                                if (data.fps) self.serverFps = parseInt(data.fps, 10) || self.serverFps;
+                                                self.buildServerFrameList(addr, data.frames, sessionId, data.fps || self.serverFps);
                                             } else if (data && 'error' === data.status) {
                                                 clearInterval(self.serverPollTimer);
                                                 self.serverPollTimer = null;
@@ -1915,8 +1975,9 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     }, false);
                                 }, 3000);
                             },
-                            buildServerFrameList (addr, framePaths, sessionId) {
+                            buildServerFrameList (addr, framePaths, sessionId, fps) {
                                 var self = this;
+                                this.applyServerFps(fps || this.serverFps, 8);
                                 var frameList = [];
                                 var i = 0;
                                 for(i = 0; i < framePaths.length; i++){
@@ -2015,6 +2076,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     frameList.push(baseUrl + '@' + x + '-' + y + '-' + cropW + '-' + cropH + qualitySuffix);
                                 }
                                 if (0 === frameList.length) return;
+                                this.frameDelay = 33;
+                                this.baseFrameDelay = 33;
                                 this.frameList = frameList;
                                 this.framesReady = true;
                                 this.tryStartPlayback();
@@ -2070,6 +2133,42 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             loadDanmakuV2 () {
                                 var self = this;
                                 this.dmLoading = true;
+                                var cacheKey = 'dm_316_' + this.cid;
+                                _system2.default.get({
+                                    key: cacheKey,
+                                    success: function(raw) {
+                                        if (raw && raw.length > 4) {
+                                            try {
+                                                var cached = JSON.parse(raw);
+                                                if (cached && cached.list && cached.list.length > 0 && cached.ts && Date.now() - cached.ts < 1800000) {
+                                                    self.dmLoading = false;
+                                                    self.danmakuList = cached.list;
+                                                    self.danmakuIndex = 0;
+                                                    self.startDanmakuScroll();
+                                                    return;
+                                                }
+                                            } catch (e) {}
+                                        }
+                                        self.fetchDanmakuV2();
+                                    },
+                                    fail: function() {
+                                        self.fetchDanmakuV2();
+                                    }
+                                });
+                            },
+                            saveDanmakuCache (list) {
+                                if (!this.cid || !list || 0 === list.length) return;
+                                _system2.default.set({
+                                    key: 'dm_316_' + this.cid,
+                                    value: JSON.stringify({
+                                        ts: Date.now(),
+                                        list: list
+                                    })
+                                });
+                            },
+                            fetchDanmakuV2 () {
+                                var self = this;
+                                this.dmLoading = true;
                                 _fetchbridge.default.fetch({
                                     url: 'https://api.bilibili.com/x/v2/dm/web/seg.so?type=1&oid=' + this.cid + '&segment_index=1',
                                     responseType: 'bytes',
@@ -2082,8 +2181,9 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         self.dmLoading = false;
                                         var bytes = res.data;
                                         if (bytes && bytes.length > 0) {
-                                            var list = self.parseProtobufDanmaku(bytes, 150);
+                                            var list = self.parseProtobufDanmaku(bytes, 70);
                                             if (list.length > 0) {
+                                                self.saveDanmakuCache(list);
                                                 self.danmakuList = list;
                                                 self.danmakuIndex = 0;
                                                 self.startDanmakuScroll();
@@ -2113,7 +2213,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         var regex = /<d p="([^"]+)">([^<]*)<\/d>/g;
                                         var match;
                                         var count = 0;
-                                        while(null !== (match = regex.exec(xml)) && count < 150){
+                                        while(null !== (match = regex.exec(xml)) && count < 70){
                                             var parts = match[1].split(',');
                                             var time = parseFloat(parts[0]) || 0;
                                             var text = match[2];
@@ -2128,6 +2228,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         list.sort(function(a, b) {
                                             return a.time - b.time;
                                         });
+                                        self.saveDanmakuCache(list);
                                         self.danmakuList = list;
                                         self.danmakuIndex = 0;
                                         self.startDanmakuScroll();
@@ -2244,10 +2345,11 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 var self = this;
                                 this.danmakuTimer = setInterval(function() {
                                     self.tickDanmaku();
-                                }, 50);
+                                }, 65);
                             },
                             releaseOneDanmaku (initLeft, forceLane) {
                                 if (0 === this.danmakuList.length) return false;
+                                if (this.activeDanmaku.length >= 14) return false;
                                 if (this.danmakuIndex >= this.danmakuList.length) this.danmakuIndex = 0;
                                 var dm = this.danmakuList[this.danmakuIndex];
                                 var estWidth = 14 * dm.text.length + 10;
@@ -2278,7 +2380,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     top: this.dmLanes[lane],
                                     left: void 0 !== initLeft ? initLeft : 336,
                                     width: estWidth,
-                                    speed: 3 + (dm.text.length > 15 ? 1 : 0)
+                                    speed: 4 + (dm.text.length > 15 ? 1 : 0)
                                 });
                                 return true;
                             },
@@ -2290,31 +2392,41 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             },
                             tickDanmaku () {
                                 if (!this.danmakuOn || 0 === this.danmakuList.length) return;
-                                var newItems = [];
+                                var items = this.activeDanmaku;
+                                var changed = false;
                                 var i;
-                                for(i = 0; i < this.activeDanmaku.length; i++){
-                                    var item = this.activeDanmaku[i];
+                                var write = 0;
+                                for(i = 0; i < items.length; i++){
+                                    var item = items[i];
                                     item.left = item.left - item.speed;
-                                    if (item.left > -300) newItems.push(item);
+                                    if (item.left > -300) {
+                                        if (write !== i) items[write] = item;
+                                        write++;
+                                    } else changed = true;
+                                }
+                                if (write < items.length) {
+                                    items.length = write;
+                                    changed = true;
                                 }
                                 this.dmReleaseCounter++;
-                                if (this.dmReleaseCounter >= 10) {
+                                if (this.dmReleaseCounter >= 8) {
                                     this.dmReleaseCounter = 0;
-                                    if (newItems.length < 20) {
-                                        this.activeDanmaku = newItems;
+                                    if (items.length < 14) {
+                                        var beforeLen = items.length;
                                         var released = this.releaseOneDanmaku(336);
-                                        newItems = this.activeDanmaku;
-                                        if (!released) this.dmReleaseCounter = 6;
+                                        if (released) {
+                                            if (items.length !== beforeLen) changed = true;
+                                        } else this.dmReleaseCounter = 5;
                                     }
                                 }
                                 if (this.danmakuIndex >= this.danmakuList.length) this.danmakuIndex = 0;
-                                this.activeDanmaku = newItems;
+                                if (changed) this.activeDanmaku = items.slice(0);
                             },
                             initSlots () {
                                 if (!this._slots) {
                                     this._slots = [];
                                     var i;
-                                    for(i = 0; i < 5; i++)this._slots.push({
+                                    for(i = 0; i < SLOT_COUNT; i++)this._slots.push({
                                         url: '',
                                         frameIdx: -1,
                                         loaded: false,
@@ -2332,17 +2444,14 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     loaded: true,
                                     failed: false
                                 };
-                                for(i = 1; i < 5; i++)this._slots[i] = {
+                                for(i = 1; i < SLOT_COUNT; i++)this._slots[i] = {
                                     url: '/common/images/icon.png',
                                     frameIdx: -1,
                                     loaded: true,
                                     failed: false
                                 };
                                 this.frame0 = pic;
-                                this.frame1 = '/common/images/icon.png';
-                                this.frame2 = '/common/images/icon.png';
-                                this.frame3 = '/common/images/icon.png';
-                                this.frame4 = '/common/images/icon.png';
+                                for(i = 1; i < SLOT_COUNT; i++)this.setSlotUrl(i, '/common/images/icon.png');
                                 this.showSlot(0);
                                 this._skip = [];
                                 this.swapWaiting = false;
@@ -2354,13 +2463,19 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 this.opacity2 = 2 === slot ? 1 : 0;
                                 this.opacity3 = 3 === slot ? 1 : 0;
                                 this.opacity4 = 4 === slot ? 1 : 0;
+                                this.opacity5 = 5 === slot ? 1 : 0;
+                                this.opacity6 = 6 === slot ? 1 : 0;
+                                this.opacity7 = 7 === slot ? 1 : 0;
                             },
                             setSlotUrl (slot, url) {
                                 if (0 === slot) this.frame0 = url;
                                 else if (1 === slot) this.frame1 = url;
                                 else if (2 === slot) this.frame2 = url;
                                 else if (3 === slot) this.frame3 = url;
-                                else this.frame4 = url;
+                                else if (4 === slot) this.frame4 = url;
+                                else if (5 === slot) this.frame5 = url;
+                                else if (6 === slot) this.frame6 = url;
+                                else this.frame7 = url;
                             },
                             showStaticFrame (url) {
                                 this.clearFrameTimer();
@@ -2369,6 +2484,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 this.resetBuffers(url || '/common/images/icon.png');
                                 this.frameErrorCount = 0;
                                 this.frameIndex = 0;
+                                this.pendingSince = 0;
+                                this.stableStreak = 0;
                             },
                             clearFrameTimer () {
                                 if (this.frameTimer) {
@@ -2400,7 +2517,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 if (1 === slot) return this.frame1;
                                 if (2 === slot) return this.frame2;
                                 if (3 === slot) return this.frame3;
-                                return this.frame4;
+                                if (4 === slot) return this.frame4;
+                                if (5 === slot) return this.frame5;
+                                if (6 === slot) return this.frame6;
+                                return this.frame7;
                             },
                             isFrameSkipped (idx) {
                                 return !!(this._skip && this._skip.indexOf(idx) >= 0);
@@ -2440,7 +2560,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             },
                             readySlotFor (idx) {
                                 var i;
-                                for(i = 0; i < 5; i++)if (i !== this.frontSlot) {
+                                for(i = 0; i < SLOT_COUNT; i++)if (i !== this.frontSlot) {
                                     var s = this._slots[i];
                                     if (s.frameIdx === idx && s.loaded && this.slotUrl(i) === this.frameList[idx]) return i;
                                 }
@@ -2452,11 +2572,11 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 var best = -1;
                                 var bestK = 9999;
                                 var i;
-                                for(i = 0; i < 5; i++)if (i !== this.frontSlot) {
+                                for(i = 0; i < SLOT_COUNT; i++)if (i !== this.frontSlot) {
                                     var s = this._slots[i];
                                     if (s.loaded && !(s.frameIdx < 0)) {
                                         var k = ((s.frameIdx - this.frameIndex) % len + len) % len;
-                                        if (k >= 1 && k <= Math.min(4, len - 1) && k < bestK) {
+                                        if (k >= 1 && k <= Math.min(SLOT_COUNT - 1, len - 1) && k < bestK) {
                                             bestK = k;
                                             best = i;
                                         }
@@ -2466,7 +2586,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             },
                             slotForIdx (idx) {
                                 var i;
-                                for(i = 0; i < 5; i++)if (i !== this.frontSlot) {
+                                for(i = 0; i < SLOT_COUNT; i++)if (i !== this.frontSlot) {
                                     if (this._slots[i].frameIdx === idx) return i;
                                 }
                                 return -1;
@@ -2477,7 +2597,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 if (0 === len) return;
                                 var needed = [];
                                 var k;
-                                for(k = 1; k <= 4; k++){
+                                for(k = 1; k < SLOT_COUNT; k++){
                                     var idx = this.normalizeIdx(this.frameIndex + k);
                                     if (!this.isFrameSkipped(idx)) {
                                         if (needed.indexOf(idx) < 0) needed.push(idx);
@@ -2486,7 +2606,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 var i, n;
                                 for(n = 0; n < needed.length; n++)if (!(this.slotForIdx(needed[n]) >= 0)) {
                                     var free = -1;
-                                    for(i = 0; i < 5; i++)if (i !== this.frontSlot) {
+                                    for(i = 0; i < SLOT_COUNT; i++)if (i !== this.frontSlot) {
                                         var fi = this._slots[i].frameIdx;
                                         if (needed.indexOf(fi) < 0) {
                                             free = i;
@@ -2501,6 +2621,15 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 var s = this._slots[slot];
                                 if (!s || s.frameIdx < 0 || this.isPaused) return;
                                 var oldFront = this.frontSlot;
+                                var now = Date.now();
+                                if (this.pendingSince) {
+                                    var waited = now - this.pendingSince;
+                                    var target = this.getSpeedDelay();
+                                    if (waited > Math.max(120, target * 1.5)) this.noteSlowFrame();
+                                    else this.noteSmoothFrame();
+                                    this.pendingSince = 0;
+                                } else this.noteSmoothFrame();
+                                this.lastSwapAt = now;
                                 this.frameIndex = s.frameIdx;
                                 this.showSlot(slot);
                                 this._slots[oldFront] = {
@@ -2547,6 +2676,24 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             onFrame4Error () {
                                 this.onSlotError(4);
                             },
+                            onFrame5Complete () {
+                                this.onSlotComplete(5);
+                            },
+                            onFrame6Complete () {
+                                this.onSlotComplete(6);
+                            },
+                            onFrame7Complete () {
+                                this.onSlotComplete(7);
+                            },
+                            onFrame5Error () {
+                                this.onSlotError(5);
+                            },
+                            onFrame6Error () {
+                                this.onSlotError(6);
+                            },
+                            onFrame7Error () {
+                                this.onSlotError(7);
+                            },
                             onSlotComplete (slot) {
                                 var s = this._slots[slot];
                                 if (!s) return;
@@ -2578,6 +2725,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 var self = this;
                                 var token = this.playToken;
                                 this.clearStallTimer();
+                                var stallMs = Math.max(500, Math.min(3000, Math.round(this.getSpeedDelay() * 5)));
                                 this.stallTimer = setTimeout(function() {
                                     self.stallTimer = null;
                                     if (token !== self.playToken || self.isPaused) return;
@@ -2594,9 +2742,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     if (self.frameErrorCount > 8 || self.frameList.length < 2) return;
                                     var ahead = self.readySlotAhead();
                                     if (ahead >= 0) return void self.swapToSlot(ahead);
+                                    self.noteSlowFrame();
                                     self.swapWaiting = true;
                                     self.startStallWatch();
-                                }, 3000);
+                                }, stallMs);
                             },
                             scheduleNextFrame (delay) {
                                 var self = this;
@@ -2617,6 +2766,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 }
                                 var slot = this.readySlotFor(this.nextFrameIndex());
                                 if (slot >= 0) return void this.swapToSlot(slot);
+                                if (!this.pendingSince) this.pendingSince = Date.now();
                                 this.swapWaiting = true;
                                 this.reconcilePrefetch();
                                 this.startStallWatch();
@@ -2637,6 +2787,9 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 this.pauseIcon = '/common/images/vid_pause_new.png';
                                 this.pauseLabel = '暂停';
                                 this.frameErrorCount = 0;
+                                this.pendingSince = 0;
+                                this.stableStreak = 0;
+                                this.lastSwapAt = 0;
                                 this.updateProgress();
                                 if (this.danmakuOn && this.cid && 0 === this.danmakuList.length) this.loadDanmakuV2();
                                 else if (this.danmakuOn && this.danmakuList.length > 0) this.startDanmakuScroll();
@@ -3152,6 +3305,75 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                                 },
                                                 error: function(evt) {
                                                     return _vm_.onFrame4Error(evt);
+                                                }
+                                            }
+                                        }
+                                    }, []),
+                                    aiot.__ce__("image", {
+                                        __vm__: _vm_,
+                                        __opts__: {
+                                            classList: [
+                                                "fullscreen-img"
+                                            ],
+                                            src: function() {
+                                                return _vm_.frame5;
+                                            },
+                                            alt: "blank",
+                                            style: function() {
+                                                return __webpack_require__.g.$translateStyle$("opacity: " + _vm_.opacity5 + ";");
+                                            },
+                                            events: {
+                                                complete: function(evt) {
+                                                    return _vm_.onFrame5Complete(evt);
+                                                },
+                                                error: function(evt) {
+                                                    return _vm_.onFrame5Error(evt);
+                                                }
+                                            }
+                                        }
+                                    }, []),
+                                    aiot.__ce__("image", {
+                                        __vm__: _vm_,
+                                        __opts__: {
+                                            classList: [
+                                                "fullscreen-img"
+                                            ],
+                                            src: function() {
+                                                return _vm_.frame6;
+                                            },
+                                            alt: "blank",
+                                            style: function() {
+                                                return __webpack_require__.g.$translateStyle$("opacity: " + _vm_.opacity6 + ";");
+                                            },
+                                            events: {
+                                                complete: function(evt) {
+                                                    return _vm_.onFrame6Complete(evt);
+                                                },
+                                                error: function(evt) {
+                                                    return _vm_.onFrame6Error(evt);
+                                                }
+                                            }
+                                        }
+                                    }, []),
+                                    aiot.__ce__("image", {
+                                        __vm__: _vm_,
+                                        __opts__: {
+                                            classList: [
+                                                "fullscreen-img"
+                                            ],
+                                            src: function() {
+                                                return _vm_.frame7;
+                                            },
+                                            alt: "blank",
+                                            style: function() {
+                                                return __webpack_require__.g.$translateStyle$("opacity: " + _vm_.opacity7 + ";");
+                                            },
+                                            events: {
+                                                complete: function(evt) {
+                                                    return _vm_.onFrame7Complete(evt);
+                                                },
+                                                error: function(evt) {
+                                                    return _vm_.onFrame7Error(evt);
                                                 }
                                             }
                                         }

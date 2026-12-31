@@ -5604,13 +5604,28 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 keyboardShow: true
                             },
                             onInit () {
+                                this.startCursorTimer();
+                                this.loadAid();
+                            },
+                            onShow () {
+                                this.startCursorTimer();
+                            },
+                            onHide () {
+                                this.stopCursorTimer();
+                            },
+                            startCursorTimer () {
                                 var self = this;
+                                if (this.cursorTimer) return;
                                 this.cursorTimer = setInterval(function() {
                                     self.showCursor = !self.showCursor;
                                 }, 600);
-                                this.loadAid();
                             },
-                            onShow () {},
+                            stopCursorTimer () {
+                                if (this.cursorTimer) {
+                                    clearInterval(this.cursorTimer);
+                                    this.cursorTimer = null;
+                                }
+                            },
                             loadAid () {
                                 var self = this;
                                 if (!this.bvid) return;
@@ -5686,17 +5701,12 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 return '';
                             },
                             back () {
-                                if (this.cursorTimer) {
-                                    clearInterval(this.cursorTimer);
-                                    this.cursorTimer = null;
-                                }
+                                this.stopCursorTimer();
                                 _system.default.back();
                             },
                             onDestroy () {
-                                if (this.cursorTimer) {
-                                    clearInterval(this.cursorTimer);
-                                    this.cursorTimer = null;
-                                }
+                                this._hidden = true;
+                                this.stopCursorTimer();
                             }
                         };
                         const moduleOwn = exports.default || module.exports;

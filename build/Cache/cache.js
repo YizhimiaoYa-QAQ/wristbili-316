@@ -331,9 +331,31 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             avatarSizeText: '0.00 KB',
                             loginSizeText: '0.00 KB',
                             resultText: '',
-                            resultType: ''
+                            resultType: '',
+                            calcTimer: null
                         },
-                        onShow () {},
+                        onShow () {
+                            this._hidden = false;
+                            if (this._calcPending) {
+                                this._calcPending = false;
+                                this.calculateCacheSize();
+                            }
+                        },
+                        onHide () {
+                            this._hidden = true;
+                            if (this.calcTimer) this._calcPending = true;
+                            this.clearCalcTimer();
+                        },
+                        clearCalcTimer () {
+                            if (this.calcTimer) {
+                                clearTimeout(this.calcTimer);
+                                this.calcTimer = null;
+                            }
+                        },
+                        onDestroy () {
+                            this._hidden = true;
+                            this.clearCalcTimer();
+                        },
                         onInit () {
                             this.calculateCacheSize();
                         },
@@ -437,7 +459,9 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         self.resultText = '清理失败';
                                         self.resultType = 'fail';
                                     }
-                                    setTimeout(function() {
+                                    if (self.calcTimer) clearTimeout(self.calcTimer);
+                                    self.calcTimer = setTimeout(function() {
+                                        self.calcTimer = null;
                                         self.calculateCacheSize();
                                     }, 300);
                                 }

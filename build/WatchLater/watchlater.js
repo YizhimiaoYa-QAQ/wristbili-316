@@ -445,7 +445,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 this['i' + n + 'UpMid'] = item.upMid || '';
                                 var pic = item.pic || '/common/images/icon.png';
                                 if (0 === pic.indexOf('//')) pic = 'https:' + pic;
-                                if (pic.indexOf('hdslb.com') > 0 || pic.indexOf('biliimg.com') > 0) pic += '@100w';
+                                if (pic.indexOf('hdslb.com') > 0 || pic.indexOf('biliimg.com') > 0) {
+                                    if (pic.indexOf('@') > 0) pic = pic.split('@')[0];
+                                    pic += '@336w_210h_1e_1c.jpg';
+                                }
                                 this['i' + n + 'Pic'] = pic;
                             }
                             for(i = 0; i < count; i++)self.checkOfflineCache(i + 1, self.list[i].bvid);

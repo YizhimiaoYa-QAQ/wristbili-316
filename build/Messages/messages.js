@@ -385,7 +385,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             if (!url || 'string' != typeof url) return '/common/images/icon.png';
                             if (0 === url.indexOf('//')) url = 'https:' + url;
                             if (url.indexOf('@') > 0) url = url.split('@')[0];
-                            if (url.indexOf('hdslb.com') > 0 || url.indexOf('biliimg.com') > 0) url += '@360w_360h_1e_1c.jpg';
+                            if (url.indexOf('hdslb.com') > 0 || url.indexOf('biliimg.com') > 0) url += '@80w_80h_1e_1c.jpg';
                             return url;
                         },
                         getTalkerId (item) {

@@ -437,7 +437,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_01.png"
+                                        src: "/common/images/splash/splash_01.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -473,7 +473,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_02.png"
+                                        src: "/common/images/splash/splash_02.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -509,7 +509,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_03.png"
+                                        src: "/common/images/splash/splash_03.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -545,7 +545,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_04.png"
+                                        src: "/common/images/splash/splash_04.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -581,7 +581,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_05.png"
+                                        src: "/common/images/splash/splash_05.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -617,7 +617,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_06.png"
+                                        src: "/common/images/splash/splash_06.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -653,7 +653,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_07.png"
+                                        src: "/common/images/splash/splash_07.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -689,7 +689,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_08.png"
+                                        src: "/common/images/splash/splash_08.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -725,7 +725,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_09.png"
+                                        src: "/common/images/splash/splash_09.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {
@@ -761,7 +761,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         classList: [
                                             "splash-thumb"
                                         ],
-                                        src: "/common/images/splash/splash_10.png"
+                                        src: "/common/images/splash/splash_10.jpg"
                                     }
                                 }, []),
                                 aiot.__ce__("text", {

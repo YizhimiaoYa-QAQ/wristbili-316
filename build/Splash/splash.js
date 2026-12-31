@@ -73,9 +73,35 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         private: {
                             timer: null,
                             splashReady: false,
-                            splashSrc: '/common/images/splash/splash_01.png'
+                            splashSrc: '/common/images/splash/splash_01.jpg',
+                            splashRemain: 5000,
+                            splashAt: 0
                         },
-                        onShow () {},
+                        onShow () {
+                            if (!this.timer && this.splashAt) {
+                                this.scheduleSplash(this.splashRemain);
+                            }
+                        },
+                        onHide () {
+                            if (this.timer) {
+                                clearTimeout(this.timer);
+                                this.timer = null;
+                                var elapsed = Date.now() - this.splashAt;
+                                var remain = this.splashRemain - elapsed;
+                                this.splashRemain = remain > 500 ? remain : 500;
+                            }
+                        },
+                        scheduleSplash (ms) {
+                            var self = this;
+                            this.splashRemain = ms;
+                            this.splashAt = Date.now();
+                            this.timer = setTimeout(function() {
+                                self.timer = null;
+                                _system.default.replace({
+                                    uri: '/home'
+                                });
+                            }, ms);
+                        },
                         onInit () {
                             var self = this;
                             _system2.default.get({
@@ -90,12 +116,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 fail: function() {}
                             });
                             this.loadSplashImage();
-                            this.timer = setTimeout(function() {
-                                self.timer = null;
-                                _system.default.replace({
-                                    uri: '/home'
-                                });
-                            }, 5000);
+                            this.scheduleSplash(5000);
                         },
                         loadSplashImage () {
                             var self = this;
@@ -104,11 +125,11 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 success: function(data) {
                                     var idx = parseInt(data) || 1;
                                     if (idx < 1 || idx > 10) idx = 1;
-                                    self.splashSrc = '/common/images/splash/splash_' + (idx < 10 ? '0' + idx : idx) + '.png';
+                                    self.splashSrc = '/common/images/splash/splash_' + (idx < 10 ? '0' + idx : idx) + '.jpg';
                                     self.splashReady = true;
                                 },
                                 fail: function() {
-                                    self.splashSrc = '/common/images/splash/splash_01.png';
+                                    self.splashSrc = '/common/images/splash/splash_01.jpg';
                                     self.splashReady = true;
                                 }
                             });

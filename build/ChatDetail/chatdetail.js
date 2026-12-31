@@ -5246,12 +5246,11 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             },
                             onInit () {
                                 var self = this;
+                                this._hidden = false;
                                 this.targetName = this.targetName || '私信用户';
                                 this.targetFace = this.targetFace || '/common/images/icon.png';
                                 this.targetUid = this.targetUid || '';
-                                this.cursorTimer = setInterval(function() {
-                                    self.showCursor = !self.showCursor;
-                                }, 600);
+                                this.startTimers();
                                 _system3.default.get({
                                     key: 'bili_cookie',
                                     success: function(cookie) {
@@ -5260,16 +5259,32 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         self.csrf = self.getCsrf(cookie);
                                         self.loadMyFace();
                                         self.loadMessages();
-                                        self.refreshTimer = setInterval(function() {
-                                            self.loadNewMessages();
-                                        }, 10000);
+                                        self.startTimers();
                                     },
                                     fail: function() {
                                         self.status = '未登录，无法查看私信';
                                     }
                                 });
                             },
-                            onDestroy () {
+                            onShow () {
+                                this._hidden = false;
+                                this.startTimers();
+                            },
+                            onHide () {
+                                this._hidden = true;
+                                this.clearTimers();
+                            },
+                            startTimers () {
+                                var self = this;
+                                if (this._hidden) return;
+                                if (!this.cursorTimer) this.cursorTimer = setInterval(function() {
+                                    self.showCursor = !self.showCursor;
+                                }, 600);
+                                if (this.cookie && !this.refreshTimer) this.refreshTimer = setInterval(function() {
+                                    self.loadNewMessages();
+                                }, 10000);
+                            },
+                            clearTimers () {
                                 if (this.cursorTimer) {
                                     clearInterval(this.cursorTimer);
                                     this.cursorTimer = null;
@@ -5278,6 +5293,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     clearInterval(this.refreshTimer);
                                     this.refreshTimer = null;
                                 }
+                            },
+                            onDestroy () {
+                                this._hidden = true;
+                                this.clearTimers();
                             },
                             getCsrf (cookie) {
                                 var parts = cookie.split(';');

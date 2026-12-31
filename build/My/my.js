@@ -587,6 +587,9 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             authCode: '',
                             qrSource: 0,
                             timer: null,
+                            qrRetryTimer: null,
+                            profileLoaded: false,
+                            qrLoading: false,
                             cookie: '',
                             showLogin: true,
                             showProfile: false,
@@ -604,6 +607,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         },
                         onInit () {
                             var self = this;
+                            this._hidden = false;
                             _system3.default.get({
                                 key: 'bili_avatar_cached',
                                 success: function(pic) {
@@ -613,7 +617,36 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                             this.loadProfile();
                         },
-                        onShow () {},
+                        onShow () {
+                            this._hidden = false;
+                            if (!this.profileLoaded || !this.showLogin) return;
+                            if (this.authCode) {
+                                if (!this.timer) this.startPoll();
+                            } else if (!this.qrUrl) this.createQr();
+                        },
+                        onHide () {
+                            this._hidden = true;
+                            this.clearQrTimers();
+                        },
+                        scheduleQrRetry (fn, delay) {
+                            var self = this;
+                            if (this.qrRetryTimer) clearTimeout(this.qrRetryTimer);
+                            this.qrRetryTimer = setTimeout(function() {
+                                self.qrRetryTimer = null;
+                                if (self._hidden || !self.showLogin) return;
+                                fn();
+                            }, delay || 2000);
+                        },
+                        clearQrTimers () {
+                            if (this.timer) {
+                                clearInterval(this.timer);
+                                this.timer = null;
+                            }
+                            if (this.qrRetryTimer) {
+                                clearTimeout(this.qrRetryTimer);
+                                this.qrRetryTimer = null;
+                            }
+                        },
                         md5 (str) {
                             function safeAdd(x, y) {
                                 var lsw = (0xffff & x) + (0xffff & y);
@@ -748,6 +781,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         },
                         createQr () {
                             var self = this;
+                            if (this._hidden || this.qrLoading) return;
+                            this.qrLoading = true;
                             this.loginStatus = '正在请求 TV端二维码...';
                             var ts = Math.floor(new Date().getTime() / 1000).toString();
                             var params = 'appkey=' + this.appkey + '&local_id=0&ts=' + ts;
@@ -769,13 +804,15 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         try {
                                             data = JSON.parse(data);
                                         } catch (e) {
+                                            self.qrLoading = false;
                                             self.loginStatus = '数据解析异常，重试中...';
-                                            setTimeout(function() {
+                                            self.scheduleQrRetry(function() {
                                                 self.createQr();
                                             }, 2000);
                                             return;
                                         }
                                     }
+                                    self.qrLoading = false;
                                     if (data && 0 === data.code && data.data && data.data.url) {
                                         self.qrUrl = data.data.url;
                                         self.authCode = data.data.auth_code;
@@ -784,14 +821,15 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         self.startPoll();
                                     } else {
                                         self.loginStatus = '二维码接口错误: ' + (data ? data.code : 'null');
-                                        setTimeout(function() {
+                                        self.scheduleQrRetry(function() {
                                             self.createQr();
                                         }, 2000);
                                     }
                                 },
                                 fail: function() {
+                                    self.qrLoading = false;
                                     self.loginStatus = '二维码生成失败，自动重试...';
-                                    setTimeout(function() {
+                                    self.scheduleQrRetry(function() {
                                         self.createQr();
                                     }, 2000);
                                 }
@@ -813,6 +851,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         startPoll () {
                             var self = this;
                             if (this.timer) clearInterval(this.timer);
+                            this.timer = null;
+                            if (this._hidden || !this.showLogin) return;
                             this.timer = setInterval(function() {
                                 self.checkLoginNow();
                             }, 2000);
@@ -888,7 +928,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         } else {
                                             self.loginStatus = 'Cookie提取失败，请重新扫码';
                                             self.authCode = '';
-                                            setTimeout(function() {
+                                            self.scheduleQrRetry(function() {
                                                 self.createQr();
                                             }, 1500);
                                         }
@@ -930,6 +970,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         self.showLogin = false;
                                         self.showProfile = true;
                                         self.mainBtnText = '刷新个人数据';
+                                        self.profileLoaded = true;
                                         self.fetchNav();
                                     } else {
                                         self.loginStatus = '还没有导入 Cookie';
@@ -952,6 +993,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         self.showLogin = false;
                                         self.showProfile = true;
                                         self.mainBtnText = '刷新个人数据';
+                                        self.profileLoaded = true;
                                         self.fetchNav();
                                     } else {
                                         self.status = '未登录';
@@ -959,6 +1001,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         self.showLogin = true;
                                         self.showProfile = false;
                                         self.mainBtnText = '生成登录二维码';
+                                        self.profileLoaded = true;
                                         self.createQr();
                                     }
                                 },
@@ -968,6 +1011,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     self.showLogin = true;
                                     self.showProfile = false;
                                     self.mainBtnText = '生成登录二维码';
+                                    self.profileLoaded = true;
                                     self.createQr();
                                 }
                             });
@@ -1157,10 +1201,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                         },
                         onDestroy () {
-                            if (this.timer) {
-                                clearInterval(this.timer);
-                                this.timer = null;
-                            }
+                            this._hidden = true;
+                            this.clearQrTimers();
                         }
                     };
                     const moduleOwn = exports.default || module.exports;

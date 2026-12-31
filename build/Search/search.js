@@ -5520,17 +5520,35 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 h8: ''
                             },
                             onInit () {
-                                var self = this;
-                                this.cursorTimer = setInterval(function() {
-                                    self.showCursor = !self.showCursor;
-                                }, 600);
+                                this._hidden = false;
+                                this.startCursorTimer();
                                 this.loadHistory();
                                 if (this.keyword && this.keyword.length > 0) {
                                     this.status = '来自热搜：' + this.keyword;
                                     this.doSearch();
                                 }
                             },
-                            onShow () {},
+                            onShow () {
+                                this._hidden = false;
+                                this.startCursorTimer();
+                            },
+                            onHide () {
+                                this._hidden = true;
+                                this.clearCursorTimer();
+                            },
+                            startCursorTimer () {
+                                var self = this;
+                                if (this._hidden || this.cursorTimer) return;
+                                this.cursorTimer = setInterval(function() {
+                                    self.showCursor = !self.showCursor;
+                                }, 600);
+                            },
+                            clearCursorTimer () {
+                                if (this.cursorTimer) {
+                                    clearInterval(this.cursorTimer);
+                                    this.cursorTimer = null;
+                                }
+                            },
                             onInputComplete (evt) {
                                 var content = evt.detail.content || '';
                                 this.keyword = this.keyword + content;
@@ -5719,10 +5737,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             startSpinner () {
                                 var self = this;
                                 this.isSearching = true;
-                                if (this.spinTimer) clearInterval(this.spinTimer);
-                                this.spinTimer = setInterval(function() {
-                                    self.spinDeg = self.spinDeg + 45;
-                                }, 100);
+                                if (this.spinTimer) {
+                                    clearInterval(this.spinTimer);
+                                    this.spinTimer = null;
+                                }
                             },
                             stopSpinner () {
                                 this.isSearching = false;
@@ -5829,7 +5847,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     this['r' + n + 'Tag'] = this.formatVideoTag(item);
                                     var pic = item.pic || '/common/images/icon.png';
                                     if (0 === pic.indexOf('//')) pic = 'https:' + pic;
-                                    if (pic.indexOf('hdslb.com') > 0 || pic.indexOf('biliimg.com') > 0) pic += '@336w_210h_1e_1c.jpg';
+                                    if (pic.indexOf('hdslb.com') > 0 || pic.indexOf('biliimg.com') > 0) {
+                                        if (pic.indexOf('@') > 0) pic = pic.split('@')[0];
+                                        pic += '@336w_210h_1e_1c.jpg';
+                                    }
                                     this['r' + n + 'Pic'] = pic;
                                 }
                             },
@@ -5908,17 +5929,12 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 this.openResult(8);
                             },
                             back () {
-                                if (this.cursorTimer) {
-                                    clearInterval(this.cursorTimer);
-                                    this.cursorTimer = null;
-                                }
+                                this.clearCursorTimer();
                                 _system.default.back();
                             },
                             onDestroy () {
-                                if (this.cursorTimer) {
-                                    clearInterval(this.cursorTimer);
-                                    this.cursorTimer = null;
-                                }
+                                this._hidden = true;
+                                this.clearCursorTimer();
                                 this.stopSpinner();
                             }
                         };

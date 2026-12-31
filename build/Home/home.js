@@ -1018,19 +1018,34 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         },
                         onInit () {
                             this._alive = true;
+                            this._hidden = false;
                             this.startSpinner();
                             this.checkLoginAndLoad();
                             this.loadUserAvatar();
                             this.loadLiveList();
                         },
+                        onShow () {
+                            this._hidden = false;
+                            if (this.preloadFrames && this.preloadIndex < this.preloadFrames.length) this.startFramePreloader();
+                            if (this.pendingPics && this.picLoadIndex < this.pendingPics.length) this.resumePicLoader();
+                        },
+                        onHide () {
+                            this._hidden = true;
+                            this.stopPicLoader();
+                            this.stopFramePreloader();
+                            if (this.spinTimer) {
+                                clearInterval(this.spinTimer);
+                                this.spinTimer = null;
+                            }
+                        },
                         startSpinner () {
                             var self = this;
                             this.isLoading = true;
                             this.showError = false;
-                            if (this.spinTimer) clearInterval(this.spinTimer);
-                            this.spinTimer = setInterval(function() {
-                                self.spinDeg = self.spinDeg + 45;
-                            }, 100);
+                            if (this.spinTimer) {
+                                clearInterval(this.spinTimer);
+                                this.spinTimer = null;
+                            }
                         },
                         stopSpinner () {
                             this.isLoading = false;
@@ -1093,11 +1108,17 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             this['l' + index + 'Online'] = this.formatOnline(item.online || 0) + '人气';
                             var pic = item.cover || item.user_cover || '/common/images/icon.png';
                             if (0 !== pic.indexOf('http') && 0 === pic.indexOf('//')) pic = 'https:' + pic;
-                            if (pic.indexOf('hdslb.com') > 0 || pic.indexOf('biliimg.com') > 0) pic += '@312w_176h_1e_1c.jpg';
+                            if (pic.indexOf('hdslb.com') > 0 || pic.indexOf('biliimg.com') > 0) {
+                                if (pic.indexOf('@') > 0) pic = pic.split('@')[0];
+                                pic += '@312w_176h_1e_1c.jpg';
+                            }
                             this['l' + index + 'Pic'] = pic;
                             var face = item.face || item.uface || item.user_cover || '/common/images/icon.png';
                             if (0 !== face.indexOf('http') && 0 === face.indexOf('//')) face = 'https:' + face;
-                            if (face.indexOf('hdslb.com') > 0 || face.indexOf('biliimg.com') > 0) face += '@40w_40h_1e_1c.jpg';
+                            if (face.indexOf('hdslb.com') > 0 || face.indexOf('biliimg.com') > 0) {
+                                if (face.indexOf('@') > 0) face = face.split('@')[0];
+                                face += '@40w_40h_1e_1c.jpg';
+                            }
                             this['l' + index + 'Face'] = face;
                             this['l' + index + 'Uid'] = item.uid ? '' + item.uid : '';
                         },
@@ -1372,8 +1393,16 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             this['v' + index + 'Cid'] = item.cid ? '' + item.cid : '';
                             this['v' + index + 'Tag'] = this['v' + index + 'Stat'];
                             var lowPic = item.pic || '/common/images/icon.png';
-                            if (lowPic.indexOf('hdslb.com') > 0 || lowPic.indexOf('biliimg.com') > 0) lowPic += '@336w_210h_1e_1c.jpg';
-                            this['v' + index + 'Pic'] = lowPic;
+                            if (0 === lowPic.indexOf('//')) lowPic = 'https:' + lowPic;
+                            if (lowPic.indexOf('hdslb.com') > 0 || lowPic.indexOf('biliimg.com') > 0) {
+                                if (lowPic.indexOf('@') > 0) lowPic = lowPic.split('@')[0];
+                                lowPic += '@336w_210h_1e_1c.jpg';
+                            }
+                            this['v' + index + 'Pic'] = '/common/images/cover_loading.png';
+                            if (this.pendingPics) this.pendingPics.push({
+                                index: index,
+                                pic: lowPic
+                            });
                         },
                         applyList (list) {
                             var i = 0;
@@ -1398,9 +1427,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             var cover = this.cleanImageUrl(pic);
                             var frames = [];
                             if (!cover) return frames;
-                            frames.push(cover);
                             if (cover.indexOf('hdslb.com') > 0 || cover.indexOf('biliimg.com') > 0) {
-                                frames.push(cover + '@312w_210h_1e_1c.jpg');
+                                frames.push(cover + '@336w_210h_1e_1c.jpg');
                                 frames.push(cover + '@208w_140h_1e_1c.jpg');
                             }
                             return frames;
@@ -1416,8 +1444,11 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         startFramePreloader () {
                             var self = this;
                             if (!this.preloadFrames || 0 === this.preloadFrames.length) return;
-                            this.preloadFrame = this.preloadFrames[0];
+                            if (this._hidden || this.preloadTimer) return;
+                            if (this.preloadIndex >= this.preloadFrames.length) this.preloadIndex = 0;
+                            this.preloadFrame = this.preloadFrames[this.preloadIndex];
                             this.preloadTimer = setInterval(function() {
+                                if (self._hidden) return;
                                 self.preloadIndex = self.preloadIndex + 1;
                                 if (self.preloadIndex >= self.preloadFrames.length) {
                                     self.stopFramePreloader();
@@ -1437,12 +1468,29 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             var self = this;
                             this.picLoadIndex = 0;
                             if (this.picTimer) clearInterval(this.picTimer);
-                            this.picTimer = setInterval(function() {
-                                if (self.picLoadIndex >= self.pendingPics.length) return void self.stopPicLoader();
+                            this.picTimer = null;
+                            this.loadNextPics(3);
+                            this.resumePicLoader();
+                        },
+                        loadNextPics (count) {
+                            var self = this;
+                            var n = 0;
+                            while(n < count && self.picLoadIndex < self.pendingPics.length){
                                 var item = self.pendingPics[self.picLoadIndex];
-                                self['v' + item.index + 'Pic'] = item.pic;
+                                if (item) self['v' + item.index + 'Pic'] = item.pic;
                                 self.picLoadIndex = self.picLoadIndex + 1;
-                            }, 80);
+                                n++;
+                            }
+                            if (self.picLoadIndex >= self.pendingPics.length) self.stopPicLoader();
+                        },
+                        resumePicLoader () {
+                            var self = this;
+                            if (this._hidden || this.picTimer) return;
+                            if (!this.pendingPics || this.picLoadIndex >= this.pendingPics.length) return;
+                            this.picTimer = setInterval(function() {
+                                if (self._hidden) return;
+                                self.loadNextPics(1);
+                            }, 55);
                         },
                         stopPicLoader () {
                             if (this.picTimer) {

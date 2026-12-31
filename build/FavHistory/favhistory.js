@@ -415,7 +415,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             i20Title: '',
                             i20Up: '',
                             i20Cover: '',
-                            i20Bvid: ''
+                            i20Bvid: '',
+                            pendingPics: [],
+                            picLoadIndex: 0,
+                            picTimer: null
                         },
                         onInit () {
                             var self = this;
@@ -431,7 +434,48 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 }
                             });
                         },
-                        onShow () {},
+                        onShow () {
+                            this._hidden = false;
+                            this.resumePicLoader();
+                        },
+                        onHide () {
+                            this._hidden = true;
+                            this.stopPicLoader();
+                        },
+                        startPicLoader () {
+                            var self = this;
+                            this.picLoadIndex = 0;
+                            if (this.picTimer) clearInterval(this.picTimer);
+                            this.picTimer = null;
+                            this.loadNextPics(3);
+                            this.resumePicLoader();
+                        },
+                        loadNextPics (count) {
+                            var self = this;
+                            var n = 0;
+                            while(n < count && self.picLoadIndex < self.pendingPics.length){
+                                var item = self.pendingPics[self.picLoadIndex];
+                                if (item) self['i' + item.index + 'Cover'] = item.cover;
+                                self.picLoadIndex = self.picLoadIndex + 1;
+                                n++;
+                            }
+                            if (self.picLoadIndex >= self.pendingPics.length) self.stopPicLoader();
+                        },
+                        resumePicLoader () {
+                            var self = this;
+                            if (this._hidden || this.picTimer) return;
+                            if (!this.pendingPics || this.picLoadIndex >= this.pendingPics.length) return;
+                            this.picTimer = setInterval(function() {
+                                if (self._hidden) return;
+                                self.loadNextPics(1);
+                            }, 55);
+                        },
+                        stopPicLoader () {
+                            if (this.picTimer) {
+                                clearInterval(this.picTimer);
+                                this.picTimer = null;
+                            }
+                        },
                         loadUserMid () {
                             var self = this;
                             if (!this.cookie || this.cookie.length < 10) {
@@ -581,24 +625,34 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         },
                         applyList (list, type) {
                             this.clearList();
+                            this.stopPicLoader();
+                            this.pendingPics = [];
+                            this.picLoadIndex = 0;
                             var count = Math.min(20, list.length);
                             var i = 0;
                             for(i = 0; i < count; i++){
                                 var item = list[i];
                                 var n = i + 1;
                                 this['i' + n + 'Show'] = true;
+                                var cover = '/common/images/icon.png';
                                 if ('fav' === type) {
                                     this['i' + n + 'Title'] = item.title || '视频';
                                     this['i' + n + 'Up'] = item.upper && item.upper.name ? item.upper.name : 'UP主';
-                                    this['i' + n + 'Cover'] = this.buildCover(item.cover);
+                                    cover = this.buildCover(item.cover);
                                     this['i' + n + 'Bvid'] = item.bvid || '';
                                 } else {
                                     this['i' + n + 'Title'] = item.title || '视频';
                                     this['i' + n + 'Up'] = item.author_name || 'UP主';
-                                    this['i' + n + 'Cover'] = this.buildCover(item.cover);
+                                    cover = this.buildCover(item.cover);
                                     this['i' + n + 'Bvid'] = item.history && item.history.bvid ? item.history.bvid : item.bvid || '';
                                 }
+                                this['i' + n + 'Cover'] = '/common/images/cover_loading.png';
+                                this.pendingPics.push({
+                                    index: n,
+                                    cover: cover
+                                });
                             }
+                            this.startPicLoader();
                             this.status = 'fav' === type ? '收藏加载完成' : '历史加载完成';
                         },
                         playVideo (index) {
@@ -613,7 +667,12 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                         },
                         back () {
+                            this.stopPicLoader();
                             _system.default.back();
+                        },
+                        onDestroy () {
+                            this._hidden = true;
+                            this.stopPicLoader();
                         }
                     };
                     const moduleOwn = exports.default || module.exports;

@@ -1,0 +1,90 @@
+# CHANGES-316.md
+
+> 基线：官方 WristBili 3.1.6 Pro rpk 解包产物（`build/`）；保留 AGPL-3.0 署名、LICENSE 与原作者信息。
+> 每次改动按时间追加；不 commit/push。
+
+## 2027-01-01（上一轮 + 本轮续作）
+
+### 1. 点播服务器模式提帧率（目标 15fps）
+
+- `server/video-frame-server.js`
+  - 对齐 3.1.6 协议：`POST/GET /api/frames`（支持表单体 bvid/cid/url/cookie 与直链 url）、`GET /api/status/{sid}`、`GET /api/frames/{sid}`（状态别名）、`GET /api/frames/{sid}/batch?start=&count=`（返回 base64 data URI 数组，减少请求数）、`GET /api/frame/{sid}/{index}`（单帧 JPEG，1 起始）。
+  - 状态/建会话返回 `fps` 字段；`/api/health` 增加 `fps` / `liveFps`。
+  - 默认出帧率 `FRAME_RATE=15`（环境变量可调，1~60），帧数上限默认跟随 120 秒（至少 600 帧，可用 `MAX_FRAMES` 覆盖）；`FRAME_WIDTH`/`FRAME_HEIGHT`/`JPEG_QUALITY` 可调。
+  - ffmpeg 增加 `-start_number 1`，支持 `FFMPEG_PATH`；单帧响应带 `Content-Length`；帧文件读取加校验与 `no-store`。
+  - 批量接口 count 上限 60；对会话 id 做字符集校验。
+  - 直播部分见第 2 节。
+- `build/Fullscreen/fullscreen.js`
+  - `frameDelay` 下限从 40ms 降到 16ms（上限约 60fps），按服务器返回 fps 精确计算（15fps → 67ms），新增 `applyServerFps` / `noteSlowFrame` / `noteSmoothFrame` 自适应降级与恢复：慢帧时逐步放宽延迟（最高约 1s），稳定后逐步回到服务器 fps。
+  - 预取槽从 5 个扩到 8 个（`SLOT_COUNT=8`，模板新增 frame5~7 及 opacity5~7），`readySlotAhead`/`reconcilePrefetch` 等同步按 8 槽计算；`frameDelay=33` 的转码/图片帧模式保持。
+  - `framecache` 批量拉帧 `batchSize 30 → 40`，单帧并发回退 `4 → 6`。
+  - `onHide` 清帧/卡顿 timer 并暂停弹幕；`onShow` 恢复播放与弹幕；`onDestroy` 保持完整清理。
+  - 进度/卡顿：`startStallWatch` 改为按当前帧间隔动态计算（500~3000ms），停顿时记录慢帧；`playToken`/`lastSwapAt` 记录用于防重入。
+  - 静态封面占位改为缩略图（`@336w_189h_1e_1c.jpg`），避免先拉原图。
+- `build/Video/video.js`
+  - 同步服务器 fps 自适应逻辑（`applyServerFps` / `noteSlowFrame` / `noteSmoothFrame`）与 `frameDelay` 精确切帧；8 槽预取（模板新增 frame5~7 及事件）。
+  - `onHide` 清帧/卡顿 timer；`onShow` 恢复；`onDestroy` 原有 `cleanupPlayback` 保留。
+  - 静态封面/占位改为缩略图（`@312w_176h_1e_1c.jpg`），图片帧模式不再先拉原图；`buildCoverFrameList` 只保留带 `@…` 的裁切变体。
+- `build/Search/search.js`
+  - 搜索封面统一缩略图并在追加后缀前去掉已有的 `@…` 片段。
+
+### 2. 直播套用帧序列播放（目标 5fps）
+
+- `server/video-frame-server.js`
+  - 直播默认 `LIVE_FPS=5`（可调 1~30），`LIVE_WIDTH`/`LIVE_HEIGHT`/`LIVE_QUALITY`/`LIVE_BUFFER_FRAMES` 可调。
+  - 直播会话保留环形帧缓冲（默认 60 帧，带 seq/时间戳）；`/api/live/status` 返回 `fps`/`seq`/`buffered`/`oldestSeq`；`/api/live/frame?room_id=&seq=` 按 seq 取帧（兼容不带 seq 返回最新帧），`/api/live/stop` 保留。
+  - 直播状态/帧请求刷新 `lastAccess`，空闲 30 秒自动停 ffmpeg。
+- `build/Live/live.js`
+  - 读取 `bili_server_addr`（与 ServerConfig 同一个 key，做地址规范化与 query 参数保留）；配置了自家服务器且不是旧第三方 host 时走自家 `/api/live/status`、`/api/live/frame?room_id=&seq=`、`/api/live/stop`。
+  - 自家服务器模式改为「seq 序列 + 5 槽预取」：按 seq 顺序拉，先在缓冲中积累再显示，落后超过 6 帧自动跳帧（重置前端 seq 并清旧槽），坏帧/404 跳过并追进度，自适应延迟（200ms 起，不稳最高放慢到 ~500ms，稳定后回落），状态轮询节流到 100ms 并即时补槽。
+  - 未配置服务器/配置为旧第三方 host 时保留原第三方 `/live/start`、`/live/frame`、`/live/stop` 逻辑；失败或未开播仍显示原「手环上看直播 / 前往直播间 / 手机上看」按钮与提示。
+  - `onHide`/`onDestroy` 清理 live timer、watchdog、状态 in-flight 标记并请求停流。
+
+### 3. 动画/滑动卡顿与页面 timer 清理
+
+- `build/Home/home.js`
+  - 修复封面懒加载：`pendingPics` 此前从未填充导致 20 张封面同时加载；现先显示 `cover_loading.png` 占位，首屏先上 3 张、其余每 55ms 分批替换；隐藏时暂停、显示时续传。
+  - 首页 `spinDeg` 动画 timer（100ms，模板实际未使用）停止空转；隐藏时停 spinner/图片/预加载 timer，`onShow` 恢复；`onDestroy` 原有清理保留。
+  - 封面/头像/直播图统一缩略图并先去掉已有 `@…`；帧预载不再加载原图，改为 336w/208w 缩略图并防止重复 timer。
+- `build/Search/search.js`
+  - 光标 timer 改为 `startCursorTimer`/`clearCursorTimer`，`onHide` 停止、`onShow`/`onInit` 恢复；`spinDeg` 未使用 timer 停止空转；`back`/`onDestroy` 统一清理。
+- `build/My/my.js`
+  - 二维码轮询 timer、二维码失败重试 timeout 统一记录（`clearQrTimers`/`scheduleQrRetry`），`onHide`/`onDestroy` 清理、`onShow` 恢复轮询或在需要时重新取码；增加 `profileLoaded`/`qrLoading` 防重复取码。
+- `build/FavHistory/favhistory.js`
+  - 收藏/历史 20 条封面改为分批加载（首 3 张立即、其余 55ms 一张），隐藏暂停、显示续传、`back`/`onDestroy` 清理。
+- `build/Messages/messages.js`
+  - 私信头像缩略图从 `@360w_360h` 降到 `@80w_80h`（列表头像显示 40×40）。
+- `build/WatchLater/watchlater.js`
+  - 封面缩略图去掉已有 `@…` 后统一使用 `@336w_210h_1e_1c.jpg`（与 300×162 显示尺寸匹配）。
+- `build/DownloadProgress/downloadprogress.js`
+  - 下载进度页封面占位从原图改为 `@160w_96h_1e_1c.jpg` 缩略图。
+- `build/ChatDetail/chatdetail.js`
+  - 光标 timer 与 10s 新消息轮询统一 `startTimers`/`clearTimers`，`onHide` 停止、`onShow` 恢复、`onDestroy` 清理。
+- `build/Manga/manga.js`
+  - 光标 timer 改为 `startCursorTimer`/`stopCursorTimer`，`onHide` 停止、`onShow` 恢复，`back`/`onDestroy` 清理。
+- `build/PostComment/postcomment.js`
+  - 光标 timer 改为 `startCursorTimer`/`stopCursorTimer`，`onHide` 停止、`onShow` 恢复，`back`/`onDestroy` 清理。
+- `build/PhoneFrames/phoneframes.js`
+  - 播放 timer 在 `onHide` 暂停并记录播放状态，`onShow` 恢复，`stopPlay`/`back`/`onDestroy` 清理。
+- `build/Splash/splash.js`
+  - 5 秒跳转 timeout 改 `scheduleSplash`/`onHide` 剩余时间计算/`onShow` 恢复；启动图引用改 `.jpg`。
+- `build/Cache/cache.js`
+  - 清缓存后 300ms 重算 timeout 记入 `calcTimer`，`onHide`/`onDestroy` 清理、隐藏期间待重算的显示时补上。
+- `build/Fullscreen/fullscreen.js`
+  - 弹幕解析结果缓存：`dm_316_<cid>` 保存 `{ts,list}`（30 分钟有效），`loadDanmakuV2` 优先读缓存，XML/Protobuf 解析成功都写入；仍保留 `toggleDanmaku` 开关与 70 条解析上限；`tick` 65ms、同屏上限 14、原地更新数组保持。
+
+### 4. 资源体积（旧优化思路搬运）
+
+- `build/common/images/splash/splash_01..10.png` → `splash_01..10.jpg`（复用旧 fork 已压缩版本，336×480 JPEG，合计 1,612,159 B → 333,116 B）；更新 `build/Splash/splash.js`、`build/SelectSplash/selectsplash.js` 引用；删除原 10 个 png。
+- `build/common/images/icon_back.jpg`：164,698 B → 4,180 B（复用旧 fork 1920×1920 → 128×128 q85；显示约 24~26px）。
+- 删除全仓无引用的 `build/common/images/loading.jpg`、`vid_pause.jpg`、`splash.jpg`（共 143,146 B）。
+- `build/common/images/icon.png` 保持 512×512 原文件未动（TASK 要求）。
+- 未删除 `level_bili_0..6.png`（代码动态拼接引用）及 `components/InputMethod/assets/*`（输入法动态资源）。
+
+### 验证
+
+- 已修改的全部 JS 文件用 `node --check`（ESM 模式检查 rspack 产物，server 用 CommonJS 模式）通过。
+- 启动 `server/video-frame-server.js` 本地验证：`/api/health` 返回 `fps:15, liveFps:5`；`POST /api/frames` 空参返回 400；未知 sid 的 `/api/frames/:sid`、`/batch`、`/api/status/:sid` 均返回 404。
+- 全仓图片引用扫描：无失效引用；原有静态资源引用均存在。
+- 重新打包成功：`dist/com.example.band.bilibili.lite.debug.3.1.6.rpk`，大小约 1.26 MB（优化前约 2.76 MB）。
+- 未连真机验证（本机无手环），帧率/滑动观感由真机验收。

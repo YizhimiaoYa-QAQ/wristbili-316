@@ -5089,13 +5089,28 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 m4Cover: ''
                             },
                             onInit () {
+                                this.startCursorTimer();
+                                this.loadHomeFeedProxy();
+                            },
+                            onShow () {
+                                this.startCursorTimer();
+                            },
+                            onHide () {
+                                this.stopCursorTimer();
+                            },
+                            startCursorTimer () {
                                 var self = this;
+                                if (this.cursorTimer) return;
                                 this.cursorTimer = setInterval(function() {
                                     self.showCursor = !self.showCursor;
                                 }, 600);
-                                this.loadHomeFeedProxy();
                             },
-                            onShow () {},
+                            stopCursorTimer () {
+                                if (this.cursorTimer) {
+                                    clearInterval(this.cursorTimer);
+                                    this.cursorTimer = null;
+                                }
+                            },
                             loadHomeFeedProxy () {
                                 var self = this;
                                 this.status = '正在加载推荐...';
@@ -5268,10 +5283,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 return list;
                             },
                             back () {
-                                if (this.cursorTimer) {
-                                    clearInterval(this.cursorTimer);
-                                    this.cursorTimer = null;
-                                }
+                                this.stopCursorTimer();
                                 this.safeBack();
                             },
                             safeBack () {
@@ -5298,10 +5310,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 return true;
                             },
                             onDestroy () {
-                                if (this.cursorTimer) {
-                                    clearInterval(this.cursorTimer);
-                                    this.cursorTimer = null;
-                                }
+                                this._hidden = true;
+                                this.stopCursorTimer();
                             }
                         };
                         const moduleOwn = exports.default || module.exports;

@@ -530,6 +530,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                     exports.default = void 0;
                     var _system = _interopRequireDefault($app_require$1("@app-module/system.router"));
                     var _system2 = _interopRequireDefault($app_require$1("@app-module/system.fetch"));
+                    var _system3 = _interopRequireDefault($app_require$1("@app-module/system.storage"));
                     function _interopRequireDefault(e) {
                         return e && e.__esModule ? e : {
                             default: e
@@ -537,6 +538,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                     }
                     var LIVE_SERVER = 'https://a109fb79c16339b34.app.workbuddy.host';
                     var SHARE_CODE = 'AFHGAC4UCA';
+                    var LIVE_DEFAULT_ICON = '/common/images/icon.png';
                     var _default = exports.default = {
                         private: {
                             roomId: '',
@@ -565,7 +567,18 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             frontSlot: 0,
                             liveStallCount: 0,
                             liveStatusText: '',
-                            liveWatchTimer: null
+                            liveWatchTimer: null,
+                            liveOwnServer: false,
+                            liveServerAddr: '',
+                            liveTimer: null,
+                            liveFps: 5,
+                            liveTargetDelay: 200,
+                            liveDelay: 200,
+                            liveLatestSeq: 0,
+                            liveFrontSeq: 0,
+                            liveInited: false,
+                            liveErrorCount: 0,
+                            liveSmoothStreak: 0
                         },
                         onInit () {
                             if ('' === this.title) this.title = '直播间';
@@ -640,8 +653,69 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 this.note = '主播未开播，无法观看';
                                 return;
                             }
+                            this.resetLiveBuffers();
+                            _system3.default.get({
+                                key: 'bili_server_addr',
+                                success: function(data) {
+                                    var addr = (data || '').trim();
+                                    if (addr && !self.isLegacyLiveServer(addr)) self.startOwnLiveWatch(addr);
+                                    else self.watchOnBandLegacy();
+                                },
+                                fail: function() {
+                                    self.watchOnBandLegacy();
+                                }
+                            });
+                        },
+                        normalizeServerBase (addr) {
+                            var a = (addr || '').trim();
+                            if (0 !== a.indexOf('http://') && 0 !== a.indexOf('https://')) a = 'https://' + a;
+                            var qi = a.indexOf('?');
+                            if (qi >= 0) a = a.substring(0, qi);
+                            if ('/' === a.charAt(a.length - 1)) a = a.substring(0, a.length - 1);
+                            return a;
+                        },
+                        isLegacyLiveServer (addr) {
+                            return this.normalizeServerBase(addr) === LIVE_SERVER;
+                        },
+                        liveServerUrl (path, query) {
+                            var a = (this.liveServerAddr || '').trim();
+                            var base = this.normalizeServerBase(a);
+                            var qi = a.indexOf('?');
+                            var key = qi >= 0 ? a.substring(qi + 1) : '';
+                            var qs = (key ? key : '') + (query ? (key ? '&' : '') + query : '');
+                            return base + path + (qs ? '?' + qs : '');
+                        },
+                        startOwnLiveWatch (addr) {
+                            this.watching = true;
+                            this.liveOwnServer = true;
+                            this.liveServerAddr = this.normalizeServerBase(addr);
+                            this.liveStatusText = '正在连接直播流...';
+                            this.liveInited = false;
+                            this.liveLatestSeq = 0;
+                            this.liveFrontSeq = 0;
+                            this.liveErrorCount = 0;
+                            this.liveFps = 5;
+                            this.liveTargetDelay = 200;
+                            this.liveDelay = 200;
+                            this.liveSmoothStreak = 0;
+                            this._liveToken = (this._liveToken || 0) + 1;
+                            this._liveStatusAt = 0;
+                            this._liveStatusInFlight = false;
+                            this._liveStatusFails = 0;
+                            this._liveAwaitSince = 0;
+                            this._liveBadSeq = 0;
+                            this._liveStarted = true;
+                            this.resetLiveBuffers();
+                            this.fetchLiveStatus(true);
+                            this.scheduleLiveTick();
+                        },
+                        watchOnBandLegacy () {
+                            var self = this;
+                            this.liveOwnServer = false;
+                            this.liveServerAddr = '';
                             this.watching = true;
                             this.liveStatusText = '正在连接直播流...';
+                            this._liveStarted = true;
                             this.resetLiveBuffers();
                             _system2.default.fetch({
                                 url: LIVE_SERVER + '/live/start?room=' + encodeURIComponent(this.roomId) + '&sharecode=' + SHARE_CODE,
@@ -674,20 +748,255 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                         },
                         resetLiveBuffers () {
+                            this.clearLiveTimer();
+                            if (this.liveWatchTimer) {
+                                clearInterval(this.liveWatchTimer);
+                                this.liveWatchTimer = null;
+                            }
                             this.liveStallCount = 0;
                             this._lastSwapAt = 0;
                             this._slots = [];
                             var i;
                             for(i = 0; i < 5; i++)this._slots.push({
-                                url: '',
-                                pending: false
+                                url: LIVE_DEFAULT_ICON,
+                                pending: false,
+                                seq: -1,
+                                loaded: false
                             });
-                            this.frame0 = '/common/images/icon.png';
-                            this.frame1 = '/common/images/icon.png';
-                            this.frame2 = '/common/images/icon.png';
-                            this.frame3 = '/common/images/icon.png';
-                            this.frame4 = '/common/images/icon.png';
+                            for(i = 0; i < 5; i++)this.setSlotUrl(i, LIVE_DEFAULT_ICON);
                             this.showSlot(0);
+                        },
+                        clearLiveSlot (slot) {
+                            if (!this._slots || !this._slots[slot]) return;
+                            this._slots[slot] = {
+                                url: LIVE_DEFAULT_ICON,
+                                pending: false,
+                                seq: -1,
+                                loaded: false
+                            };
+                            this.setSlotUrl(slot, LIVE_DEFAULT_ICON);
+                        },
+                        clearLiveTimer () {
+                            if (this.liveTimer) {
+                                clearTimeout(this.liveTimer);
+                                this.liveTimer = null;
+                            }
+                        },
+                        fetchLiveStatus (force) {
+                            var self = this;
+                            if (!this.liveOwnServer || !this.liveServerAddr || !this.watching) return;
+                            if (this._liveStatusInFlight) return;
+                            var now = Date.now();
+                            if (!force && now - (this._liveStatusAt || 0) < 100) return;
+                            this._liveStatusAt = now;
+                            this._liveStatusInFlight = true;
+                            var token = this._liveToken;
+                            var query = 'room_id=' + encodeURIComponent(this.roomId) + (force ? '&force=1' : '');
+                            _system2.default.fetch({
+                                url: this.liveServerUrl('/api/live/status', query),
+                                header: {
+                                    Accept: 'application/json'
+                                },
+                                responseType: 'text',
+                                timeout: 8000,
+                                success: function(res) {
+                                    if (token !== self._liveToken || !self.watching) return;
+                                    self._liveStatusInFlight = false;
+                                    self._liveStatusFails = 0;
+                                    var data = res.data;
+                                    if ('string' == typeof data) {
+                                        try {
+                                            data = JSON.parse(data);
+                                        } catch (e) {
+                                            data = null;
+                                        }
+                                    }
+                                    if (!data) return;
+                                    if (data.fps) {
+                                        var f = parseInt(data.fps, 10);
+                                        if (f > 0) {
+                                            self.liveFps = f;
+                                            self.liveTargetDelay = Math.max(80, Math.round(1000 / Math.min(f, 15)));
+                                            if (!self.liveDelay) self.liveDelay = self.liveTargetDelay;
+                                        }
+                                    }
+                                    if ('offline' === data.status) {
+                                        self.failLiveWatch(data.error || '主播未开播');
+                                        return;
+                                    }
+                                    if ('error' === data.status) {
+                                        self.failLiveWatch(data.error || '直播取帧失败');
+                                        return;
+                                    }
+                                    if (data.seq && data.seq > 0) {
+                                        var seq = parseInt(data.seq, 10) || 0;
+                                        if (seq > self.liveLatestSeq) self.liveLatestSeq = seq;
+                                        if (!self.liveInited && 'streaming' === data.status) {
+                                            self.liveInited = true;
+                                            self.liveFrontSeq = Math.max(0, seq - 1);
+                                            self.liveStatusText = '直播中';
+                                            self.assignLiveSlots();
+                                        } else if (self.liveInited) self.assignLiveSlots();
+                                    } else if (!self.liveInited) self.liveStatusText = '正在连接直播流...';
+                                },
+                                fail: function() {
+                                    if (token !== self._liveToken || !self.watching) return;
+                                    self._liveStatusInFlight = false;
+                                    self._liveStatusFails = (self._liveStatusFails || 0) + 1;
+                                    if (!self.liveInited && self._liveStatusFails >= 4) self.failLiveWatch('连接直播服务器失败，请检查服务器地址或改用网页观看');
+                                    else if (self.liveInited) self.liveStatusText = '直播信号重连中...';
+                                }
+                            });
+                        },
+                        scheduleLiveTick () {
+                            var self = this;
+                            this.clearLiveTimer();
+                            if (!this.watching || !this.liveOwnServer) return;
+                            var token = this._liveToken;
+                            this.liveTimer = setTimeout(function() {
+                                self.liveTimer = null;
+                                if (token !== self._liveToken || !self.watching) return;
+                                self.tickLive();
+                            }, Math.max(80, this.liveDelay || 200));
+                        },
+                        tickLive () {
+                            if (!this.watching || !this.liveOwnServer) return;
+                            this.fetchLiveStatus(false);
+                            if (!this.liveInited) {
+                                this.scheduleLiveTick();
+                                return;
+                            }
+                            var now = Date.now();
+                            if (this.liveLatestSeq > 0 && this.liveLatestSeq - this.liveFrontSeq > 6) {
+                                this.liveFrontSeq = Math.max(0, this.liveLatestSeq - 1);
+                                this.resetLivePrefetch();
+                            }
+                            var nextSeq = this.liveFrontSeq + 1;
+                            var nextSlot = this.findLiveSlot(nextSeq);
+                            if (nextSlot >= 0 && this._slots[nextSlot].loaded) {
+                                if (this._liveAwaitSince) {
+                                    var waited = now - this._liveAwaitSince;
+                                    if (waited > Math.max(250, (this.liveDelay || 200) * 1.5)) this.noteLiveSlow();
+                                    else this.noteLiveSmooth();
+                                    this._liveAwaitSince = 0;
+                                } else this.noteLiveSmooth();
+                                this.swapLiveToSlot(nextSlot);
+                            } else {
+                                if (!this._liveAwaitSince) this._liveAwaitSince = now;
+                                var ahead = this.pickReadyAheadLiveSlot(nextSeq);
+                                if (ahead >= 0 && (this.liveLatestSeq - this.liveFrontSeq > 2 || now - this._liveAwaitSince > Math.max(500, (this.liveDelay || 200) * 2.5))) {
+                                    this.noteLiveSlow();
+                                    this._liveAwaitSince = 0;
+                                    this.swapLiveToSlot(ahead);
+                                }
+                            }
+                            this.assignLiveSlots();
+                            this.scheduleLiveTick();
+                        },
+                        noteLiveSlow () {
+                            this.liveSmoothStreak = 0;
+                            var base = this.liveTargetDelay || 200;
+                            var cur = this.liveDelay || base;
+                            var max = Math.min(1000, Math.max(base * 2.5, 500));
+                            if (cur < max) {
+                                var next = Math.round(cur * 1.15);
+                                if (next <= cur) next = cur + 1;
+                                if (next > max) next = max;
+                                this.liveDelay = next;
+                            }
+                        },
+                        noteLiveSmooth () {
+                            this.liveSmoothStreak = (this.liveSmoothStreak || 0) + 1;
+                            if (this.liveSmoothStreak < 20) return;
+                            this.liveSmoothStreak = 0;
+                            var base = this.liveTargetDelay || 200;
+                            if (this.liveDelay > base) {
+                                var next = Math.round(this.liveDelay * 0.92);
+                                if (next < base) next = base;
+                                this.liveDelay = next;
+                            }
+                        },
+                        failLiveWatch (msg) {
+                            this.cleanupLive();
+                            this.watching = false;
+                            this.liveStatusText = '';
+                            this.note = msg || '直播取帧失败';
+                        },
+                        findLiveSlot (seq) {
+                            if (!this._slots) return -1;
+                            var i;
+                            for(i = 0; i < 5; i++)if (i !== this.frontSlot && this._slots[i] && this._slots[i].seq === seq) return i;
+                            return -1;
+                        },
+                        pickReadyAheadLiveSlot (afterSeq) {
+                            var best = -1;
+                            var bestSeq = 0;
+                            var i;
+                            for(i = 0; i < 5; i++)if (i !== this.frontSlot) {
+                                var s = this._slots[i];
+                                if (s && s.seq > afterSeq && s.loaded && (best < 0 || s.seq < bestSeq)) {
+                                    best = i;
+                                    bestSeq = s.seq;
+                                }
+                            }
+                            return best;
+                        },
+                        resetLivePrefetch () {
+                            if (!this._slots) return;
+                            var i;
+                            for(i = 0; i < 5; i++)if (i !== this.frontSlot) this.clearLiveSlot(i);
+                            this._liveAwaitSince = 0;
+                            this.assignLiveSlots();
+                        },
+                        assignLiveSlots () {
+                            if (!this._slots || this._slots.length < 5) return;
+                            if (!this.liveOwnServer || !this.liveInited) return;
+                            if (this.liveLatestSeq <= 0) return;
+                            var want = [];
+                            var k;
+                            for(k = 1; k <= 4; k++){
+                                var seq = this.liveFrontSeq + k;
+                                if (seq > this.liveLatestSeq) break;
+                                if (seq === this._liveBadSeq) continue;
+                                want.push(seq);
+                            }
+                            var i;
+                            for(i = 0; i < 5; i++)if (i !== this.frontSlot) {
+                                var s = this._slots[i];
+                                if (s && s.seq > 0 && want.indexOf(s.seq) < 0) this.clearLiveSlot(i);
+                            }
+                            var n;
+                            for(n = 0; n < want.length; n++){
+                                var target = want[n];
+                                if (this.findLiveSlot(target) >= 0) continue;
+                                var free = -1;
+                                for(i = 0; i < 5; i++)if (i !== this.frontSlot) {
+                                    var slot = this._slots[i];
+                                    if (!slot || slot.seq <= 0) {
+                                        free = i;
+                                        break;
+                                    }
+                                }
+                                if (free < 0) break;
+                                var url = this.liveFrameUrl(target);
+                                this._slots[free] = {
+                                    url: url,
+                                    pending: true,
+                                    seq: target,
+                                    loaded: false
+                                };
+                                this.setSlotUrl(free, url);
+                            }
+                        },
+                        swapLiveToSlot (slot) {
+                            var s = this._slots[slot];
+                            if (!s || !(s.seq > 0) || !s.loaded) return;
+                            var oldFront = this.frontSlot;
+                            this.liveFrontSeq = s.seq;
+                            if (this._liveBadSeq && this.liveFrontSeq >= this._liveBadSeq) this._liveBadSeq = 0;
+                            this._lastSwapAt = Date.now();
+                            this.showSlot(slot);
+                            this.clearLiveSlot(oldFront);
                         },
                         showSlot (slot) {
                             this.frontSlot = slot;
@@ -711,13 +1020,20 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             else if (3 === slot) this.frame3 = url;
                             else this.frame4 = url;
                         },
-                        liveFrameUrl () {
+                        liveFrameUrl (seq) {
+                            if (this.liveOwnServer && this.liveServerAddr) {
+                                var q = 'room_id=' + encodeURIComponent(this.roomId);
+                                if (void 0 !== seq && seq > 0) q += '&seq=' + seq;
+                                return this.liveServerUrl('/api/live/frame', q);
+                            }
                             return LIVE_SERVER + '/live/frame?room=' + encodeURIComponent(this.roomId) + '&t=' + Date.now() + '&sharecode=' + SHARE_CODE;
                         },
                         loadLiveSlot (slot, url) {
                             this._slots[slot] = {
                                 url: url,
-                                pending: true
+                                pending: true,
+                                seq: -1,
+                                loaded: false
                             };
                             this.setSlotUrl(slot, url);
                         },
@@ -762,7 +1078,14 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         onLiveSlotComplete (slot) {
                             if (slot === this.frontSlot) return;
                             var s = this._slots[slot];
-                            if (!s || s.url !== this.slotUrl(slot)) return;
+                            if (!s) return;
+                            if (this.liveOwnServer) {
+                                if (!(s.seq > 0) || s.url !== this.slotUrl(slot)) return;
+                                s.loaded = true;
+                                s.pending = false;
+                                return;
+                            }
+                            if (s.url !== this.slotUrl(slot)) return;
                             s.pending = false;
                             if (slot === (this.frontSlot + 1) % 5 && Date.now() - (this._lastSwapAt || 0) >= 900) this.swapLiveTo(slot);
                         },
@@ -770,6 +1093,19 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             if (slot === this.frontSlot) return;
                             var s = this._slots[slot];
                             if (!s || s.url !== this.slotUrl(slot)) return;
+                            if (this.liveOwnServer) {
+                                var bad = s.seq;
+                                this.clearLiveSlot(slot);
+                                this.liveErrorCount = (this.liveErrorCount || 0) + 1;
+                                this._liveBadSeq = bad;
+                                if (bad > 0 && bad === this.liveFrontSeq + 1) this.liveFrontSeq = bad;
+                                if (this.liveLatestSeq > 0 && bad > 0 && this.liveLatestSeq - this.liveFrontSeq > 4) {
+                                    this.liveFrontSeq = Math.max(0, this.liveLatestSeq - 1);
+                                    this.resetLivePrefetch();
+                                }
+                                this.fetchLiveStatus(true);
+                                return;
+                            }
                             this.loadLiveSlot(slot, this.liveFrameUrl());
                         },
                         swapLiveTo (slot) {
@@ -798,20 +1134,30 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             this.watching = false;
                         },
                         cleanupLive () {
+                            this._liveToken = (this._liveToken || 0) + 1;
+                            this.clearLiveTimer();
                             if (this.liveWatchTimer) {
                                 clearInterval(this.liveWatchTimer);
                                 this.liveWatchTimer = null;
                             }
-                            if (this.roomId) _system2.default.fetch({
-                                url: LIVE_SERVER + '/live/stop?room=' + encodeURIComponent(this.roomId) + '&sharecode=' + SHARE_CODE,
-                                header: {
-                                    Accept: 'application/json'
-                                },
-                                responseType: 'json',
-                                timeout: 8000,
-                                success: function() {},
-                                fail: function() {}
-                            });
+                            if (this._liveStarted && this.roomId) {
+                                var stopUrl = '';
+                                if (this.liveOwnServer && this.liveServerAddr) stopUrl = this.liveServerUrl('/api/live/stop', 'room_id=' + encodeURIComponent(this.roomId));
+                                else if (!this.liveOwnServer) stopUrl = LIVE_SERVER + '/live/stop?room=' + encodeURIComponent(this.roomId) + '&sharecode=' + SHARE_CODE;
+                                if (stopUrl) _system2.default.fetch({
+                                    url: stopUrl,
+                                    header: {
+                                        Accept: 'application/json'
+                                    },
+                                    responseType: 'text',
+                                    timeout: 8000,
+                                    success: function() {},
+                                    fail: function() {}
+                                });
+                            }
+                            this._liveStarted = false;
+                            this.liveInited = false;
+                            this._liveStatusInFlight = false;
                         },
                         openInBrowser () {
                             this.note = '请在手环浏览器中打开: live.bilibili.com/' + this.roomId;
@@ -854,6 +1200,12 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         },
                         onDestroy () {
                             this.cleanupLive();
+                        },
+                        onHide () {
+                            if (this.watching) {
+                                this.cleanupLive();
+                                this.watching = false;
+                            }
                         }
                     };
                     const moduleOwn = exports.default || module.exports;

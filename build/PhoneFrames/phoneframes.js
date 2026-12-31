@@ -340,7 +340,19 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         onInit () {
                             this.loadFrames();
                         },
-                        onShow () {},
+                        onShow () {
+                            if (this._wasPlaying) {
+                                this._wasPlaying = false;
+                                this.startPlay();
+                            }
+                        },
+                        onHide () {
+                            if (this.timer) {
+                                this._wasPlaying = true;
+                                clearInterval(this.timer);
+                                this.timer = null;
+                            }
+                        },
                         loadFrames () {
                             var self = this;
                             _system2.default.get({
@@ -431,6 +443,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             }, 125);
                         },
                         stopPlay () {
+                            this._wasPlaying = false;
                             if (this.timer) {
                                 clearInterval(this.timer);
                                 this.timer = null;
