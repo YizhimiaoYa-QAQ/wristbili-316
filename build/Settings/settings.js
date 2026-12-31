@@ -452,8 +452,8 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 accountAvatar: '/common/images/icon.png',
                                 accountName: '未登录',
                                 accountStatus: '点击登录账号',
-                                keepScreenOn: false,
-                                keepScreenOnText: '关'
+                                keepScreenOn: true,
+                                keepScreenOnText: '开'
                             },
                             onInit () {
                                 var self = this;
@@ -656,12 +656,22 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 _system2.default.get({
                                     key: 'bili_keep_screen_on',
                                     success: function(data) {
-                                        self.keepScreenOn = 'true' === data;
+                                        self.keepScreenOn = 'false' !== data;
                                         self.keepScreenOnText = self.keepScreenOn ? '开' : '关';
+                                        _system3.default.setKeepScreenOn({
+                                            keepScreenOn: self.keepScreenOn,
+                                            success: function() {},
+                                            fail: function() {}
+                                        });
                                     },
                                     fail: function() {
-                                        self.keepScreenOn = false;
-                                        self.keepScreenOnText = '关';
+                                        self.keepScreenOn = true;
+                                        self.keepScreenOnText = '开';
+                                        _system3.default.setKeepScreenOn({
+                                            keepScreenOn: true,
+                                            success: function() {},
+                                            fail: function() {}
+                                        });
                                     }
                                 });
                             },

@@ -107,13 +107,19 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             _system2.default.get({
                                 key: 'bili_keep_screen_on',
                                 success: function(data) {
-                                    if ('true' === data) _system3.default.setKeepScreenOn({
+                                    if ('false' !== data) _system3.default.setKeepScreenOn({
                                         keepScreenOn: true,
                                         success: function() {},
                                         fail: function() {}
                                     });
                                 },
-                                fail: function() {}
+                                fail: function() {
+                                    _system3.default.setKeepScreenOn({
+                                        keepScreenOn: true,
+                                        success: function() {},
+                                        fail: function() {}
+                                    });
+                                }
                             });
                             this.loadSplashImage();
                             this.scheduleSplash(5000);
