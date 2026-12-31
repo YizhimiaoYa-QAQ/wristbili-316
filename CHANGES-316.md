@@ -88,3 +88,31 @@
 - 全仓图片引用扫描：无失效引用；原有静态资源引用均存在。
 - 重新打包成功：`dist/com.example.band.bilibili.lite.debug.3.1.6.rpk`，大小约 1.26 MB（优化前约 2.76 MB）。
 - 未连真机验证（本机无手环），帧率/滑动观感由真机验收。
+
+## 2027-01-01（打包修复：META-INF/CERT 缺失导致手环打不开）
+
+### 根因
+
+- 本项目只有编译产物 `build/`，没有 `src/`，无法跑完整的 `aiot build`。
+- 之前直接跑 `aiot-toolkit bin.js resign`：`ZipUtil.createRpk → SignUtil.signPackage` 只负责「按优先级排序 + 压缩 + 签名」，**不会**执行 `UxAfterCompile.copyResource → genMetaFiles` 去生成 `META-INF/build.txt` 和 `META-INF/CERT`（内含 `hash.json` 的 SHA-256 摘要）；`signPackage` 里 `getFileBuffer('META-INF/CERT')` 取不到就直接跳过 CERT 签名。结果 rpk 完全没有 `META-INF`（连 `CERT`、`build.txt` 都没有），和官方 3.1.6 / 可用的 2.1.0 包结构不一致，手环装后打不开。
+
+### 修复
+
+- 新增 `repack.js`（一键重打脚本，不新增 npm 依赖，复用旧 fork 已有 `aiot-toolkit`）：
+  1. 按 `aiotpack` 的 `UxAfterCompile.genMetaFiles` 逻辑生成 `build/META-INF/build.txt`（与 `ZipUtil.createComment` 同源的打包信息）；
+  2. 用 `ZipUtil.getSortedFiles` 取得与打包完全一致的文件顺序（包含 `build.txt`，不含 `CERT`），对所有文件算 SHA-256，写入 `build/META-INF/CERT`（内嵌 `hash.json` 的 zip）；
+  3. 用与 `bin.js resign` 完全相同的参数调用 `ZipUtil.createRpk`，对 CERT 和整包签名后输出 `dist/com.example.band.bilibili.lite.debug.3.1.6.rpk`。
+- 以后改完 `build/` 直接执行（在项目根目录）：
+  `& G:\node\node.exe repack.js`
+  （不要再直接跑 `bin.js resign`，否则 `build/META-INF/CERT` 缺失或摘要不随文件更新；`repack.js` 每次都会重新生成 CERT/build.txt。）
+- 已重新生成 `build/META-INF/build.txt`（122 B）与 `build/META-INF/CERT`（6666 B 原始 zip，重签后包内为 9642 B）。
+
+### 验证
+
+- 新包 `dist/com.example.band.bilibili.lite.debug.3.1.6.rpk` 大小 **1,271,420 字节**（旧无 META-INF 包 1,261,905 字节）。
+- 条目结构：共 **180 条目**（140 文件 + 40 目录），与可用的 2.1.0 包完全一致（2.1.0 同为 180 条目：140 文件 + 40 目录）。
+  - 排序前 12 项与 2.1.0 逐项一致：`META-INF/`、`META-INF/CERT`、`manifest-watch.json`、`manifest.json`、`app.js`、`Splash/`、`Splash/splash.js`、`common/`…；`META-INF/build.txt` 同在第 116 项（各页 JS 之后、`components/` 之前）；`META-INF/` / `META-INF/CERT` / `META-INF/build.txt` 索引均为 0 / 1 / 116。
+  - 与 2.1.0 的文件集合差异仅业务资源本身：3.1.6 多 `common/images/cover_loading.png`，2.1.0 多 `common/images/settings_server.jpg`。
+- 包内 `META-INF/CERT` 可正常解压出 `hash.json`：算法 `SHA-256`，**139** 个文件摘要（覆盖除 `META-INF/CERT` 外全部包内文件，含 `META-INF/build.txt`）；与包内实际文件逐字节复算：缺失 0、多余 0、摘要不匹配 0。
+- `build/META-INF/build.txt` 与包内 `META-INF/build.txt` 内容一致；时间戳与 CERT/包注释一致；签名使用 toolkit 默认 debug 证书。
+- 未连真机验证（本机无手环），需真机安装确认打开。
