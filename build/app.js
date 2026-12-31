@@ -5668,7 +5668,9 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                         return;
                                     }
                                     if (data.ready && (data.error || data.failed || 0 === data.total)) return void fail(data.error || '视频转码失败');
-                                    if (options.status) if ((data.done || 0) > 0) options.status('服务器解码 ' + (data.done || 0) + '/' + (data.total || 0));
+                                    var _dn = data.done || 0, _dt = data.total || 0;
+                                    if (_dt > 0 && _dn > _dt) _dn = _dt;
+                                    if (options.status) if ((data.done || 0) > 0) options.status('服务器解码 ' + _dn + '/' + _dt);
                                     else options.status('服务器正在下载视频，请稍候...');
                                     later(poll, 1000);
                                 }, function(err) {
