@@ -256,3 +256,32 @@
   - 共 **180 条目**（140 文件 + 40 目录）；索引 0/1/116 分别为 `META-INF/`、`META-INF/CERT`、`META-INF/build.txt`；包内 `app.js` 115,546 B。
   - 包内 `META-INF/CERT`（9,640 B）可解出 `hash.json`：`SHA-256`、**139** 个文件摘要；与包内文件逐字节复算：缺失 0、多余 0、摘要不匹配 0。
 - 未连真机验证；设置页新增行在长页面中的滚动/可点击性、15/25/30fps 实际流畅度需真机确认。
+
+## 2027-01-01（第五轮：本地帧缓存只保留最近一部）
+
+### 1. `build/app.js` 共享模块 `framecache.js` 增加旧会话目录清理
+
+- 在 `framecache` 模块级维护 `CACHE_ROOT = internal://files/wristbili/`、`latestSession` 与 `activeCount`。
+- `prefetch` 开始时会更新 `latestSession` 并给当前 `sessionId` 计数；自身目录 `rmdir` + `mkdir` 完成后调用 `cleanupOthers()`；`finish` 成功/失败都会释放计数并再次调用 `cleanupOthers()`。
+- `cleanupOthers()` 通过 `@app-module/system.file` 的 `listDir({ uri: 'internal://files/wristbili/' })` 列出根目录，对除以下目录外的条目执行 `rmdir({ recursive: true })`：
+  - 当前/最近一次 `prefetch` 的 `sessionId` 目录；
+  - 仍在活跃缓存中的其他 `sessionId` 目录（并发或重复 `prefetch` 时用计数保护，结束后才允许被清理）。
+- 兼容 `listDir` 返回项为字符串、完整 `internal://...` URI、或含 `name`/`uri`/`path` 的对象；会自动去掉根前缀与首尾斜杠并只取顶层目录名，拼成 `internal://files/wristbili/<name>/` 再删除。
+- 所有清理逻辑用 `try/catch` 包裹，`listDir`/`rmdir` 的 `fail`、`complete` 回调均为空实现，任何失败都吞掉，不影响播放与缓存主流程；不会删除当前 `sessionId` 目录。
+
+### 2. 离线缓存确认不受影响
+
+- 实际检查：`DownloadProgress/downloadprogress.js` 的 `saveOfflineData` 把离线数据（含 `frameList` 的远程图片 URL）写入 `@system.storage` 的 `bili_offline_<bvid>`；`Video/video.js`、`Fullscreen/fullscreen.js` 的离线模式也从该 storage key 读取，不落本地 `internal://files/wristbili/`。
+- 因此清理只作用于 `internal://files/wristbili/<sessionId>/` 下的服务端帧缓存目录，离线观看功能不受影响。
+
+### 3. 验证
+
+- 语法：将 `build/app.js` 复制为 `.mjs` 后 `node --check` 通过。
+- Node 模拟 `@app-module/system.file` 与 `fetchbridge` 加载 `framecache` 模块验证通过：
+  - 普通 `fileList` 字符串、完整 URI、对象三种返回形态都能识别并删除旧目录、保留当前 `sessId`；
+  - 两个会话并发 `prefetch` 时活跃目录不会在运行中被删，旧会话结束后因不是最新才被清理，最终只留最新目录；
+  - `listDir` 抛异常时 `prefetch` 下载/写入/成功回调仍正常完成。
+- 执行 `& G:\node\node.exe repack.js`：生成 `dist\com.example.band.bilibili.lite.debug.3.1.6.rpk`（**1,114,444 字节**）。
+  - 共 **180 条目**；索引 0/1 为 `META-INF/`、`META-INF/CERT`，索引 2 为 `manifest-watch.json`，另含 `META-INF/build.txt`（122 B）；包内 `app.js` 116,835 B。
+  - 包内 `META-INF/CERT`（9,639 B）可解出 `hash.json`：`SHA-256`、**139** 个文件摘要；与包内文件逐字节复算：缺失 0、多余 0、摘要不匹配 0。
+- 风险/待真机确认：Vela `system.file.listDir` 返回结构按 `data.fileList` 兼容处理（另兼容 `list/files/data` 与对象项），若真机返回形态特殊或 `listDir` 不可用，清理会静默跳过；未在真机验证实际目录清空效果。
