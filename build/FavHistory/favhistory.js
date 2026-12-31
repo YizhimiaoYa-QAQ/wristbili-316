@@ -546,10 +546,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             }
                         },
                         cleanImageUrl (url) {
-                            if (!url) return '';
-                            if (0 !== url.indexOf('http') && 0 === url.indexOf('//')) url = 'https:' + url;
-                            if (url.indexOf('@') > 0) url = url.split('@')[0];
-                            return url;
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).cleanImageUrl(url);
                         },
                         buildCover (url) {
                             var cover = this.cleanImageUrl(url);

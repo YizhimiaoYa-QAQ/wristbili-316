@@ -1113,10 +1113,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                         },
                         cleanImageUrl (url) {
-                            if (!url) return '';
-                            if (0 !== url.indexOf('http') && 0 === url.indexOf('//')) url = 'https:' + url;
-                            if (url.indexOf('@') > 0) url = url.split('@')[0];
-                            return url;
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).cleanImageUrl(url);
                         },
                         buildAvatarUrl (url) {
                             var pic = this.cleanImageUrl(url);
@@ -1131,9 +1128,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             return '/common/images/level_bili_' + lv + '.png';
                         },
                         formatNum (num) {
-                            if (!num) return '0';
-                            if (num > 10000) return (num / 10000).toFixed(1) + '万';
-                            return '' + num;
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).formatNum(num);
                         },
                         fetchRelationStat () {
                             var self = this;

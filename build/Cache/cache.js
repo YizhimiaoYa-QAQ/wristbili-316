@@ -8,7 +8,12 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
         var $app_require$1 = global.$app_require$ || org_app_require;
         var createPageHandler = function() {
             return (()=>{
-                var __webpack_modules__ = {};
+                var __webpack_modules__ = {
+                    "./src/common/scripts/cachestore.js" (module, exports, __webpack_require__) {
+                        var __wbShared = (__webpack_require__.g || globalThis || global).__wbSharedModules;
+                        __wbShared["./src/common/scripts/cachestore.js"](module, exports, __webpack_require__);
+                    }
+                };
                 var __webpack_module_cache__ = {};
                 function __webpack_require__(moduleId) {
                     var cachedModule = __webpack_module_cache__[moduleId];
@@ -19,6 +24,16 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                     __webpack_modules__[moduleId](module, module.exports, __webpack_require__);
                     return module.exports;
                 }
+                (()=>{
+                    __webpack_require__.g = (()=>{
+                        if ('object' == typeof globalThis) return globalThis;
+                        try {
+                            return this || new Function('return this')();
+                        } catch (e) {
+                            if ('object' == typeof window) return window;
+                        }
+                    })();
+                })();
                 (()=>{
                     __webpack_require__.rv = ()=>"1.7.12";
                 })();
@@ -318,6 +333,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                     exports.default = void 0;
                     var _system = _interopRequireDefault($app_require$1("@app-module/system.router"));
                     var _system2 = _interopRequireDefault($app_require$1("@app-module/system.storage"));
+                    var _cachestore = _interopRequireDefault(__webpack_require__("./src/common/scripts/cachestore.js"));
                     function _interopRequireDefault(e) {
                         return e && e.__esModule ? e : {
                             default: e
@@ -447,6 +463,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         },
                         doClearCache () {
                             var self = this;
+                            _cachestore.default.clearAll();
                             var failed = 0;
                             var pending = 4;
                             function checkResult() {

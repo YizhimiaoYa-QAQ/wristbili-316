@@ -470,15 +470,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         },
                         onShow () {},
                         formatNum (num) {
-                            if (!num) return '0';
-                            if (num > 10000) return (num / 10000).toFixed(1) + '万';
-                            return '' + num;
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).formatNum(num);
                         },
                         cleanImageUrl (url) {
-                            if (!url) return '';
-                            if (0 !== url.indexOf('http') && 0 === url.indexOf('//')) url = 'https:' + url;
-                            if (url.indexOf('@') > 0) url = url.split('@')[0];
-                            return url;
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).cleanImageUrl(url);
                         },
                         buildCover (url) {
                             var pic = this.cleanImageUrl(url);
@@ -554,13 +549,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                         },
                         getCookieValue (cookie, key) {
-                            var parts = cookie.split(';');
-                            var i = 0;
-                            for(i = 0; i < parts.length; i++){
-                                var p = parts[i].trim();
-                                if (0 === p.indexOf(key + '=')) return p.substring(key.length + 1);
-                            }
-                            return '';
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).getCookieValue(cookie, key);
                         },
                         toggleFollow () {
                             var self = this;

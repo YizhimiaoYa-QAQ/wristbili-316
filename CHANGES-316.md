@@ -116,3 +116,53 @@
 - 包内 `META-INF/CERT` 可正常解压出 `hash.json`：算法 `SHA-256`，**139** 个文件摘要（覆盖除 `META-INF/CERT` 外全部包内文件，含 `META-INF/build.txt`）；与包内实际文件逐字节复算：缺失 0、多余 0、摘要不匹配 0。
 - `build/META-INF/build.txt` 与包内 `META-INF/build.txt` 内容一致；时间戳与 CERT/包注释一致；签名使用 toolkit 默认 debug 证书。
 - 未连真机验证（本机无手环），需真机安装确认打开。
+
+## 2027-01-01（第二轮：底层结构优化）
+
+### 1. 跨页公共模块抽取（rpk 模块加载机制）
+
+- 复核 3.1.6 产物发现：页面 JS 由 rspack 各自打成独立入口，`__webpack_require__` 是每页私有模块缓存；但 app.js 与所有页面共享同一个 `globalThis`（页面依赖 app.js 写入的 `$translateStyle$` 可证）。据此在 `build/app.js` 暴露 `__webpack_require__.g.__wbSharedModules = __webpack_modules__`，页面侧用极薄的 delegate 模块把重复实现转发到 app.js 中的公共模块定义（仍传入页面自己的 `__webpack_require__`，因此 fetchbridge 等实例仍按页隔离，不改变原有状态机/请求行为）。
+- 抽出的公共模块（app.js 中各保留一份）：
+  - `InputMethod.ux` + `dic.js` + `dicUtil.js`：原先在 `Search`、`ChatDetail`、`PostComment`、`Manga` 各内联一整份（单份约 360 KB+23 KB），现四页共用一份源码定义；同时把词典 `py2hz`/`py2hz2` 初始化改为首次查询时懒构建，页面初始化不再同步扫描整本拼音字典。
+  - `fetchbridge.js`：原先在 `AiSummary`、`Bridge`、`Comments`、`Fullscreen`、`PostComment`、`ServerConfig`、`Settings`、`Video` 8 个页面各内联一份（约 37 KB/份），现共用一份模块定义，各页仍各自持有独立状态实例（与原来一致）。
+  - `segmentserver.js`：原先在 `Fullscreen`、`ServerConfig`、`Video` 各一份，现共用。
+  - `framecache.js`：放到公共定义，供 `Fullscreen` 与 `Video` 共用。
+  - 新增公共 `cachestore.js`（TTL + 内存 + storage 分片持久化）与 `playerbase.js`（Video/Fullscreen 完全一致的 55 个帧播放/预取/槽位/基础请求方法，约 30 KB 的重复方法只保留一份）。
+- 19 个页面/app 的 JS 原始体积合计：**3,554,898 B → 2,045,638 B（-1,509,260 B，约 -42.5%）**；重新打包的 rpk 从 **1,271,420 B → 约 1,125,429 B（约 -145,991 B）**（CERT/build.txt 含时间戳，字节数会有几字节浮动）。
+- 抽取公共小工具到 app.js `globalThis.__wbUtil`（保持原实现语义）：`cleanImageUrl`（7 页）、`getCookieValue`（ChatDetail/UpHome；Video/Fullscreen 走 playerbase）、`normalizeServerBase`（Live）、`serverKey`（ServerConfig）、`formatNum`（Search/My/UpHome）；其余页面里语义不同（如带不同裁切后缀）的 `cleanImageUrl`/`compressCover` 保持原样，避免改变缩略图行为。
+
+### 2. Video 接入批量帧缓存（framecache）
+
+- `build/Video/video.js`：`buildServerFrameList` 与全屏页一致，拿到服务器 sessionId 后调用 `framecache.prefetch`（`/api/frames/{sid}/batch` 批量拉帧 → 写入 `internal://files/wristbili/<sid>/f_*.jpg`），进度更新到 `frameInfoText`；批量失败自动退回远程帧列表，不再逐帧走 `frame` 地址。`_framecache` 通过公共模块 delegate 引入。
+
+### 3. 生命周期、定时器与内存泄漏清理
+
+- `build/Video/video.js` / `build/Fullscreen/fullscreen.js`：
+  - 将 like/coin/fav 重试、服务器建会话重试、首帧兜底延迟统一改为 `scheduleRetry`（记录 timer id），`cleanupPlayback` / `fullCleanup` 调用 `clearRetryTimers` 一次性清掉；全屏 `fullCleanup` 同时递增 `playToken`，页面销毁后旧回调不会继续发起请求或持有页面 VM。
+- `build/Bridge/bridge.js`：切换状态后的 100ms 刷新 timeout 记录并在 `onDestroy` 清理；`onStatusChange` 监听在 `onDestroy` 置空，避免 fetchbridge 状态回调持有已销毁页面。
+- `build/ChatDetail/chatdetail.js`：滚动定位 150ms/消息重试 2s timeout 记录为 `scrollTimer`/`retryTimer`，`onDestroy` 清理并加 `_destroyed` 守卫。
+- `build/DownloadProgress/downloadprogress.js`：构建帧 300ms timeout 与震动 500ms timeout 记录，`back`/新增 `onDestroy` 统一清理。
+- `build/Home/home.js`：直播列表失败重试 timeout 记录为 `liveRetryTimer`，`onDestroy` 清理；网络回调加 `_alive` 守卫，销毁后不再调度重试或改页面数据。
+- `build/Live/live.js`：直播间信息失败重试 timeout 记录为 `loadRetryTimer`，`back`/`onBackPress`/`onDestroy` 清理并停止；回调加 `_alive` 守卫。
+- `build/Cache/cache.js`：清理缓存的 300ms 重算 timeout 上一轮已记录，此轮接入 `cacheStore.clearAll()`。
+
+### 4. cacheStore 统一（新增缓存 key 可被 Cache 页清掉）
+
+- 新增公共模块 `./src/common/scripts/cachestore.js`（定义内嵌在 app.js 共享模块表，不新增包内文件；沿用旧 fork 思路：内存命中优先、storage 按 240 字符分片、TTL、索引 key `bc1_index`、任何 storage 异常只当未命中）。
+- `Fullscreen` 弹幕缓存 `dm_316_<cid>` 改走 `cacheStore.get/set`（30 分钟 TTL，分片持久化）；首次读取时兼容上一轮直接写在 `dm_316_<cid>` 的旧缓存，命中后迁移到 cacheStore 并删除旧 key。
+- `Cache` 页「清除缓存」调用 `cacheStore.clearAll()`，通过索引删除所有分片和内存缓存；页面原有 4 个 key 的展示/清理逻辑保持不变（不改变 UI 与登录数据保护行为）。
+
+### 5. 初始化减负与死代码清理
+
+- `build/Home/home.js`：`onInit` 不再预拉直播列表（默认显示推荐/热搜时用户看不到直播），切到直播 tab 时 `switchTab` 原有 `if (!this.l1RoomId) this.loadLiveList()` 会懒加载；去掉未使用的 `spinDeg`、`goLiveUpBlocked` 字段。
+- `build/Search/search.js`：去掉未使用的 `spinDeg` 字段。
+- `build/Video/video.js`：删除未被模板/逻辑调用的死字段（`playerTip`/`playStatus`/`likedText`/`coinText`/`favText`/`followText`/`aiText`）、死方法 `toggleFollow`/`saveOfflineData`，以及 `segmentserver.start` 从未调用的 `cachedProgress` 回调参数。
+- `build/app.js` 中 `dicUtil.js` 词典初始化延迟到首次拼音查询（见第 1 节）。
+
+### 验证
+
+- 所有改动过的 JS（app.js、18 个页面/公共入口）用 `node --input-type=module --check` 语法检查通过。
+- 用 Node 模拟 `$app_require$`（storage/brightness/fetch/router/file 等）按 Vela 包装函数加载 app.js 与 13 个页面入口：全部成功，`__wbSharedModules` 9 个公共模块可被页面 delegate 解析，Video/Fullscreen 的 116/111 个方法（含 playerbase mixin）存在；InputMethod 组件工厂可正常产出 template/style；`__wbUtil` 的 `cleanImageUrl`/`formatNum` 返回值与原实现一致。
+- cacheStore 模拟 storage 验证：写入 `dm_316_12345` 生成 `bc1_<hash>` 分片与 `bc1_index`，再次读取命中内存/持久化缓存；调用 Cache 页 `doClearCache` 后 `bc1_*` 与索引全部清除，原 `phone_frame_*`/`bili_watchlater` 保持原清理方式。
+- 重新执行 `& G:\node\node.exe repack.js`：成功生成 `dist\com.example.band.bilibili.lite.debug.3.1.6.rpk`（1,125,429 字节），共 180 条目，`META-INF/CERT`（139 个文件摘要）与 `META-INF/build.txt` 均存在且排在正确位置（索引 1 / 116）。
+- 未连真机验证；风险点：① app.js 从 43 KB 增至约 518 KB，首屏启动解析成本上升，换页解析成本下降，需真机确认启动耗时；② 公共模块依赖 app.js 与页面共享 `globalThis`（与官方 `$translateStyle$` 机制一致），若某些运行环境每页隔离 global 会加载失败，需真机确认；③ Video 接入 framecache 后首次播放需先把帧写入本地文件，进度文案会显示缓存进度，弱网/存储不足时会自动退回远程帧列表；④ 弹幕缓存改为分片 key，旧 `dm_316_*` 仅在再次加载对应视频时迁移清理。

@@ -571,10 +571,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             this.startDownload();
                         },
                         cleanImageUrl (url) {
-                            if (!url) return '';
-                            if (0 !== url.indexOf('http') && 0 === url.indexOf('//')) url = 'https:' + url;
-                            if (url.indexOf('@') > 0) url = url.split('@')[0];
-                            return url;
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).cleanImageUrl(url);
                         },
                         buildDisplayPic (url) {
                             var cover = this.cleanImageUrl(url);
@@ -724,7 +721,9 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             this.statusText = '正在构建视频帧...';
                             this.progressPercent = 60;
                             this.progressWidth = 187;
-                            setTimeout(function() {
+                            if (this._buildTimer) clearTimeout(this._buildTimer);
+                            this._buildTimer = setTimeout(function() {
+                                self._buildTimer = null;
                                 self._doBuildFrames();
                             }, 300);
                         },
@@ -808,6 +807,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                         },
                         doVibrate () {
+                            var self = this;
                             try {
                                 _system4.default.vibrate({
                                     mode: 'long'
@@ -817,7 +817,9 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     _system4.default.vibrate();
                                 } catch (e2) {}
                             }
-                            setTimeout(function() {
+                            if (this._vibrateTimer) clearTimeout(this._vibrateTimer);
+                            this._vibrateTimer = setTimeout(function() {
+                                self._vibrateTimer = null;
                                 try {
                                     _system4.default.vibrate({
                                         mode: 'short'
@@ -828,6 +830,16 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     } catch (e2) {}
                                 }
                             }, 500);
+                        },
+                        clearPendingTimers () {
+                            if (this._buildTimer) {
+                                clearTimeout(this._buildTimer);
+                                this._buildTimer = null;
+                            }
+                            if (this._vibrateTimer) {
+                                clearTimeout(this._vibrateTimer);
+                                this._vibrateTimer = null;
+                            }
                         },
                         showError (msg) {
                             this.hasError = true;
@@ -856,7 +868,11 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             this.proceedWithCid();
                         },
                         back () {
+                            this.clearPendingTimers();
                             _system.default.back();
+                        },
+                        onDestroy () {
+                            this.clearPendingTimers();
                         }
                     };
                     const moduleOwn = exports.default || module.exports;

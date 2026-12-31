@@ -581,6 +581,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             liveSmoothStreak: 0
                         },
                         onInit () {
+                            this._alive = true;
                             if ('' === this.title) this.title = '直播间';
                             this.loadLiveInfo();
                         },
@@ -601,6 +602,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 responseType: 'json',
                                 timeout: 30000,
                                 success: function(res) {
+                                    if (self._alive === false) return;
                                     var data = res.data;
                                     if ('string' == typeof data) data = JSON.parse(data);
                                     if (data && data.data) {
@@ -629,19 +631,30 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     } else self.onLiveLoadFail();
                                 },
                                 fail: function() {
+                                    if (self._alive === false) return;
                                     self.onLiveLoadFail();
                                 }
                             });
                         },
                         onLiveLoadFail () {
+                            if (this._alive === false) return;
                             this.loadRetry = this.loadRetry + 1;
                             if (this.loadRetry <= 2) {
                                 this.note = '重试获取中(' + this.loadRetry + ')...';
                                 var self = this;
-                                setTimeout(function() {
+                                this.clearLoadRetryTimer();
+                                this.loadRetryTimer = setTimeout(function() {
+                                    self.loadRetryTimer = null;
+                                    if (self._alive === false) return;
                                     self.loadLiveInfo();
                                 }, 3000);
                             } else this.note = '获取直播间信息失败，请重试';
+                        },
+                        clearLoadRetryTimer () {
+                            if (this.loadRetryTimer) {
+                                clearTimeout(this.loadRetryTimer);
+                                this.loadRetryTimer = null;
+                            }
                         },
                         watchOnBand () {
                             var self = this;
@@ -667,12 +680,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                         },
                         normalizeServerBase (addr) {
-                            var a = (addr || '').trim();
-                            if (0 !== a.indexOf('http://') && 0 !== a.indexOf('https://')) a = 'https://' + a;
-                            var qi = a.indexOf('?');
-                            if (qi >= 0) a = a.substring(0, qi);
-                            if ('/' === a.charAt(a.length - 1)) a = a.substring(0, a.length - 1);
-                            return a;
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).normalizeServerBase(addr);
                         },
                         isLegacyLiveServer (addr) {
                             return this.normalizeServerBase(addr) === LIVE_SERVER;
@@ -1190,15 +1198,21 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             });
                         },
                         back () {
+                            this._alive = false;
+                            this.clearLoadRetryTimer();
                             this.cleanupLive();
                             _system.default.back();
                         },
                         onBackPress () {
+                            this._alive = false;
+                            this.clearLoadRetryTimer();
                             this.cleanupLive();
                             _system.default.back();
                             return true;
                         },
                         onDestroy () {
+                            this._alive = false;
+                            this.clearLoadRetryTimer();
                             this.cleanupLive();
                         },
                         onHide () {

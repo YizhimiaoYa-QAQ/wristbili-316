@@ -780,7 +780,6 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             isLoading: true,
                             showError: false,
                             loadedCount: 0,
-                            spinDeg: 0,
                             spinTimer: null,
                             pendingPics: [],
                             picLoadIndex: 0,
@@ -1011,7 +1010,6 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             l10Uname: '',
                             l10Face: '/common/images/icon.png',
                             l10Uid: '',
-                            goLiveUpBlocked: false,
                             liveRetryCount: 0,
                             liveLoadError: false,
                             hotLoading: false
@@ -1022,7 +1020,6 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             this.startSpinner();
                             this.checkLoginAndLoad();
                             this.loadUserAvatar();
-                            this.loadLiveList();
                         },
                         onShow () {
                             this._hidden = false;
@@ -1144,6 +1141,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                 responseType: 'json',
                                 timeout: 30000,
                                 success: function(res) {
+                                    if (!self._alive) return;
                                     var data = res.data;
                                     if ('string' == typeof data) data = JSON.parse(data);
                                     var list = [];
@@ -1166,16 +1164,24 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                                     } else self.onLiveFail();
                                 },
                                 fail: function() {
+                                    if (!self._alive) return;
                                     self.onLiveFail();
                                 }
                             });
                         },
                         onLiveFail () {
+                            if (!this._alive) return;
                             this.liveRetryCount = this.liveRetryCount + 1;
                             if (this.liveRetryCount <= 4) {
                                 this.loadTip = '直播重试(' + this.liveRetryCount + ')...';
                                 var self = this;
-                                setTimeout(function() {
+                                if (this.liveRetryTimer) {
+                                    clearTimeout(this.liveRetryTimer);
+                                    this.liveRetryTimer = null;
+                                }
+                                this.liveRetryTimer = setTimeout(function() {
+                                    self.liveRetryTimer = null;
+                                    if (!self._alive) return;
                                     self.loadLiveList();
                                 }, 3000);
                             } else {
@@ -1418,10 +1424,7 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                             this.startFramePreloader();
                         },
                         cleanImageUrl (url) {
-                            if (!url) return '';
-                            if (0 !== url.indexOf('http') && 0 === url.indexOf('//')) url = 'https:' + url;
-                            if (url.indexOf('@') > 0) url = url.split('@')[0];
-                            return url;
+                            return ((globalThis && globalThis.__wbUtil) || global.__wbUtil).cleanImageUrl(url);
                         },
                         buildFrameUrls (pic) {
                             var cover = this.cleanImageUrl(pic);
@@ -1745,6 +1748,10 @@ export default function(global, globalThis, window, $app_exports$, $app_evaluate
                         },
                         onDestroy () {
                             this._alive = false;
+                            if (this.liveRetryTimer) {
+                                clearTimeout(this.liveRetryTimer);
+                                this.liveRetryTimer = null;
+                            }
                             this.stopPicLoader();
                             this.stopFramePreloader();
                             this.stopSpinner();
